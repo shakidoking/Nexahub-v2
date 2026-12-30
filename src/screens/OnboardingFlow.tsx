@@ -50,6 +50,7 @@ export const OnboardingFlow: React.FC = () => {
     setUserPhone,
     role,
     setRole,
+    enterAsGuest,
     roleDetails,
     setRoleDetails,
     preferredAreas,
@@ -254,7 +255,7 @@ export const OnboardingFlow: React.FC = () => {
                     { color: isLast ? '#FFFFFF' : palette.primaryFg },
                   ]}
                 >
-                  {isLast ? 'Get Started' : 'Next'}
+                  {isLast ? 'Create account' : 'Next'}
                 </Text>
                 <Ionicons
                   name="arrow-forward"
@@ -263,6 +264,17 @@ export const OnboardingFlow: React.FC = () => {
                 />
               </TouchableOpacity>
             </View>
+            <TouchableOpacity
+              onPress={() => {
+                fireTap();
+                enterAsGuest();
+              }}
+              style={{ alignItems: 'center', paddingVertical: 10, marginTop: 4 }}
+            >
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: palette.textSecondary }}>
+                Explore homes as guest
+              </Text>
+            </TouchableOpacity>
           </View>
         </SafeAreaView>
       </LinearGradient>

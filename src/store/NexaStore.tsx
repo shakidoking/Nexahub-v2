@@ -6,16 +6,20 @@ import {
   INITIAL_PRODUCTS,
   INITIAL_THREADS,
 } from '../data/mockData';
+import { mockAdapter } from '../services/mockAdapter';
 import { getPalette, Palette, ThemeMode } from '../theme';
 import {
   AppNotification,
   BroadArea,
+  CartItem,
   ChatThread,
   EscrowBooking,
   HomeListing,
   PaidCommunity,
   Product,
+  ServiceListing,
   ShopOrder,
+  UserPreferences,
   UserRole,
 } from '../types';
 
@@ -48,6 +52,19 @@ interface NexaContextValue {
   // Onboarding & session
   stage: OnboardingStage;
   setStage: (s: OnboardingStage) => void;
+  isGuest: boolean;
+  enterAsGuest: () => void;
+  guestPrompt: { visible: boolean; actionLabel: string };
+  requireAuth: (actionLabel: string, onAuthed?: () => void) => boolean;
+  dismissGuestPrompt: () => void;
+  signInFromGuestPrompt: () => void;
+  dataSaver: boolean;
+  toggleDataSaver: () => void;
+  userPrefs: UserPreferences;
+  updateUserPrefs: (patch: Partial<UserPreferences>) => void;
+  resetUserPrefs: () => void;
+  activatedRoles: UserRole[];
+  activateRole: (r: UserRole) => void;
   userName: string;
   setUserName: (n: string) => void;
   userPhone: string;
@@ -67,6 +84,10 @@ interface NexaContextValue {
   // Data
   listings: HomeListing[];
   products: Product[];
+  services: ServiceListing[];
+  addService: (service: Omit<ServiceListing, 'id' | 'rating'>) => { ok: boolean; message: string };
+  cartItems: CartItem[];
+  savedProductIds: string[];
   communities: PaidCommunity[];
   threads: ChatThread[];
   notifications: AppNotification[];
@@ -86,12 +107,25 @@ interface NexaContextValue {
   toggleSave: (listingId: string) => void;
   toggleFollow: (ownerId: string) => void;
   unlockLocation: (listingId: string) => { ok: boolean; message: string };
-  flagListing: (listingId: string) => { paused: boolean; refunded: number };
+  flagListing: (listingId: string, reason?: string, note?: string) => { paused: boolean; refunded: number };
   toggleAvailability: (listingId: string) => void;
   createBooking: (
     listingId: string,
     scheduledFor: string
   ) => { ok: boolean; booking?: EscrowBooking; message: string };
+  requestViewingWithHold: (
+    listingId: string,
+    scheduledFor: string
+  ) => { ok: boolean; threadId?: string; booking?: EscrowBooking; message: string };
+  acceptBookingRequest: (bookingId: string) => { ok: boolean; message: string };
+  adjustBookingRequest: (
+    bookingId: string,
+    newDate: string,
+    newTotalFee: number,
+    note?: string
+  ) => { ok: boolean; message: string };
+  declineBookingRequest: (bookingId: string) => { ok: boolean; refunded: number; message: string };
+  payBookingBalance: (bookingId: string) => { ok: boolean; message: string };
   releaseCheckInPin: (bookingId: string, pin: string) => { ok: boolean; message: string };
   joinCommunity: (communityId: string) => { ok: boolean; message: string };
   createShopOrder: (
@@ -114,6 +148,12 @@ interface NexaContextValue {
     >
   ) => { ok: boolean; upgraded?: boolean; message: string };
   addProduct: (product: Omit<Product, 'id' | 'rating'>) => { ok: boolean; message: string };
+  addToCart: (productId: string) => { ok: boolean; message: string };
+  removeFromCart: (productId: string) => { ok: boolean; message: string };
+  getCartItem: (productId: string) => { item: CartItem | null; product: Product | null };
+  toggleSaveProduct: (productId: string) => { ok: boolean; message: string };
+  isProductSaved: (productId: string) => boolean;
+  bookService: (productId: string, scheduledFor?: string) => { ok: boolean; order?: ShopOrder; message: string };
 }
 
 const NexaContext = createContext<NexaContextValue | null>(null);
@@ -125,9 +165,40 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const toggleTheme = () => setThemeMode((m) => (m === 'light' ? 'dark' : 'light'));
 
   const [stage, setStage] = useState<OnboardingStage>('welcome');
+  const [isGuest, setIsGuest] = useState(false);
+  const [guestPrompt, setGuestPrompt] = useState<{ visible: boolean; actionLabel: string }>({
+    visible: false,
+    actionLabel: 'continue',
+  });
+  const [pendingGuestCallback, setPendingGuestCallback] = useState<(() => void) | null>(null);
+  const [dataSaver, setDataSaver] = useState(false);
+  const toggleDataSaver = () => setDataSaver((v) => !v);
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>({
+    preferredAreas: ['Githurai 44', 'Ruaraka'],
+    minRent: null,
+    maxRent: 15000,
+    preferredUnit: 'All',
+    moveInTiming: 'This Month',
+  });
+  const updateUserPrefs = (patch: Partial<UserPreferences>) =>
+    setUserPrefs((prev) => ({ ...prev, ...patch }));
+  const resetUserPrefs = () =>
+    setUserPrefs({
+      preferredAreas: [],
+      minRent: null,
+      maxRent: null,
+      preferredUnit: 'All',
+      moveInTiming: 'Flexible',
+    });
+
   const [userName, setUserName] = useState('Dave');
   const [userPhone, setUserPhone] = useState('+254 712 345 678');
   const [role, setRole] = useState<UserRole>('seeker');
+  const [activatedRoles, setActivatedRoles] = useState<UserRole[]>(['seeker']);
+  const activateRole = (r: UserRole) => {
+    setActivatedRoles((prev) => mockAdapter.profile.activateRole(prev, r));
+    setRole(r);
+  };
   const [roleDetails, setRoleDetails] = useState<RoleDetails>({
     businessOrHandle: '',
     sourceOrCategory: '',
@@ -141,11 +212,31 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [listings, setListings] = useState<HomeListing[]>(INITIAL_LISTINGS);
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
-  const [communities] = useState<PaidCommunity[]>(INITIAL_COMMUNITIES);
+  const [services, setServices] = useState<ServiceListing[]>([
+    {
+      id: 'svc-1',
+      title: 'Move-Out Deep Cleaning',
+      category: 'Cleaning',
+      description: 'Full bedsitter or 1BR scrub with supplies included.',
+      providerId: 'crew-1',
+      providerName: 'SparkleUp Nairobi Crew',
+      serviceArea: 'Githurai 44',
+      serviceMode: 'on_site',
+      pricingMode: 'fixed',
+      basePrice: 1800,
+      availabilityLabel: 'Mon–Sat · 8 AM – 5 PM',
+      imageUrl: '#065F46',
+      rating: 4.8,
+      status: 'live',
+    },
+  ]);
+  const [communities, setCommunities] = useState<PaidCommunity[]>(INITIAL_COMMUNITIES);
   const [threads, setThreads] = useState<ChatThread[]>(INITIAL_THREADS);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
   const [bookings, setBookings] = useState<EscrowBooking[]>([]);
   const [orders, setOrders] = useState<ShopOrder[]>([]);
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [savedProductIds, setSavedProductIds] = useState<string[]>([]);
 
   const [starredIds, setStarredIds] = useState<string[]>(['home-1']);
   const [savedIds, setSavedIds] = useState<string[]>(['home-1', 'airbnb-1']);
@@ -154,17 +245,57 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [joinedCommunityIds, setJoinedCommunityIds] = useState<string[]>([]);
   const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
 
+  const enterAsGuest = () => {
+    setIsGuest(true);
+    setStage('ready');
+  };
+
+  const requireAuth = (actionLabel: string, onAuthed?: () => void) => {
+    if (!isGuest) return true;
+    setPendingGuestCallback(() => onAuthed ?? null);
+    setGuestPrompt({ visible: true, actionLabel });
+    return false;
+  };
+
+  const dismissGuestPrompt = () => {
+    setGuestPrompt({ visible: false, actionLabel: 'continue' });
+    setPendingGuestCallback(null);
+  };
+
+  const signInFromGuestPrompt = () => {
+    setGuestPrompt({ visible: false, actionLabel: 'continue' });
+    setIsGuest(false);
+    setStage('ready');
+    if (pendingGuestCallback) {
+      const cb = pendingGuestCallback;
+      setPendingGuestCallback(null);
+      setTimeout(cb, 50);
+    }
+  };
+
   const logout = () => {
+    setIsGuest(false);
     setStage('auth');
   };
 
   const pushNotification = (
     channel: 'home' | 'shop' | 'system',
     title: string,
-    body: string
+    body: string,
+    opts?: { threadId?: string; bookingId?: string }
   ) => {
     setNotifications((prev) => [
-      { id: `n-${Date.now()}`, channel, title, body, timeAgo: 'Just now', read: false },
+      {
+        id: `n-${Date.now()}`,
+        channel,
+        title,
+        body,
+        timeAgo: 'Just now',
+        read: false,
+        threadId: opts?.threadId,
+        bookingId: opts?.bookingId,
+        deliveryType: 'in_app',
+      },
       ...prev,
     ]);
   };
@@ -228,7 +359,7 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
-  const flagListing = (listingId: string) => {
+  const flagListing = (listingId: string, reason?: string, note?: string) => {
     if (flaggedIds.includes(listingId)) {
       return { paused: false, refunded: 0 };
     }
@@ -252,18 +383,21 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : l
       )
     );
+    const detailSuffix = reason
+      ? ` Reason: ${reason}${note ? ` — ${note}` : ''}.`
+      : '';
     if (refunded > 0) {
       setWalletBalance((b) => b + refunded);
       pushNotification(
         'home',
         'Listing Paused • 50% Refunded',
-        `${target.buildingName} reached 2 flags. KES ${refunded} (50%) returned to your Nexa Wallet.`
+        `${target.buildingName} reached 2 flags.${detailSuffix} KES ${refunded} (50%) returned to your Nexa Wallet.`
       );
     } else {
       pushNotification(
         'home',
         'Report Logged',
-        `Flag recorded for ${target.buildingName} (${nextFlags}/2). A second flag pauses it and refunds 50%.`
+        `Flag recorded for ${target.buildingName} (${nextFlags}/2).${detailSuffix} A second flag pauses it and refunds 50%.`
       );
     }
     return { paused: shouldPause, refunded };
@@ -283,37 +417,283 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   };
 
-  const createBooking = (listingId: string, scheduledFor: string) => {
+  const appendThreadSystemMessage = (threadId: string | undefined, text: string) => {
+    if (!threadId) return;
+    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === threadId
+          ? {
+              ...t,
+              messages: [
+                ...t.messages,
+                {
+                  id: `sys-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                  sender: 'system' as const,
+                  text,
+                  timestamp: timeStr,
+                },
+              ],
+            }
+          : t
+      )
+    );
+  };
+
+  const requestViewingWithHold = (listingId: string, scheduledFor: string) => {
     const target = listings.find((l) => l.id === listingId);
     if (!target) return { ok: false, message: 'Listing not found.' };
     const isAirbnb = target.kind === 'airbnb';
-    const amount = isAirbnb
+    const rawTotalFee = isAirbnb
       ? (target.nightlyRate || 0) + (target.cleaningFee || 0)
       : target.viewingFee;
-    if (amount > walletBalance) {
-      return { ok: false, message: 'Insufficient Nexa Wallet balance.' };
+    const unlockCredit =
+      !isAirbnb && unlockedIds.includes(listingId) && target.unlockFee > 0
+        ? Math.min(target.unlockFee, rawTotalFee)
+        : 0;
+    const totalFee = Math.max(0, rawTotalFee - unlockCredit);
+    const holdAmount = isAirbnb
+      ? Math.round(totalFee * 0.1)
+      : Math.min(100, totalFee);
+    const balanceDue = Math.max(0, totalFee - holdAmount);
+
+    if (holdAmount > walletBalance) {
+      return { ok: false, message: 'Insufficient Nexa Wallet balance for commitment hold.' };
     }
-    setWalletBalance((b) => b - amount);
+    if (holdAmount > 0) {
+      setWalletBalance((b) => b - holdAmount);
+    }
+
+    const threadTitle = `${target.buildingName} • ${target.broadArea}`;
+    const existingThread = threads.find(
+      (t) => t.channel === 'home' && t.title === threadTitle
+    );
+    const threadId = existingThread ? existingThread.id : `th-${Date.now()}`;
     const pin = randomPin();
+    const bookingId = `bk-${Date.now()}`;
+    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const replyDeadlineAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+
     const booking: EscrowBooking = {
-      id: `bk-${Date.now()}`,
+      id: bookingId,
       listingId: target.id,
+      threadId,
       buildingName: target.buildingName,
       broadArea: target.broadArea,
       kind: isAirbnb ? 'airbnb' : 'viewing',
       scoutOrHostName: target.ownerName,
-      scheduledFor,
-      amountHeld: amount,
+      scheduledFor: scheduledFor.trim() || 'Sat, Dec 27 • 11:00 AM',
+      totalFee,
+      holdAmount,
+      balanceDue,
+      amountHeld: holdAmount,
+      unlockFeeCharged: target.unlockFee,
+      unlockCredited: unlockCredit > 0,
+      replyDeadlineAt,
+      isReservation: isAirbnb,
+      exactAddress: target.exactAddress,
+      gpsLabel: target.gpsLabel,
       checkInPin: pin,
       status: 'held',
+      stageStatus: 'pending_hold',
     };
+
     setBookings((prev) => [booking, ...prev]);
+
+    const creditNote =
+      unlockCredit > 0 ? ` Unlock credit: -KES ${unlockCredit.toLocaleString()}.` : '';
+    const bookingMsg = {
+      id: `bkmsg-${Date.now()}`,
+      sender: 'me' as const,
+      text: isAirbnb
+        ? `Stay request sent for ${booking.scheduledFor} (KES ${holdAmount.toLocaleString()} hold paid).`
+        : `Viewing request sent for ${booking.scheduledFor} (KES ${holdAmount.toLocaleString()} hold paid).${creditNote} 2h reply window • Not a reservation.`,
+      timestamp: timeStr,
+      bookingId,
+    };
+
+    const matchedCommunity = communities.find(
+      (c) => joinedCommunityIds.includes(c.id) && c.broadArea === target.broadArea
+    );
+
+    if (existingThread) {
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                isCommunityMember: t.isCommunityMember || !!matchedCommunity,
+                communityName: t.communityName || matchedCommunity?.name,
+                messages: [...t.messages, bookingMsg],
+              }
+            : t
+        )
+      );
+    } else {
+      setThreads((prev) => [
+        {
+          id: threadId,
+          channel: 'home',
+          title: threadTitle,
+          subtitle: isAirbnb
+            ? 'Direct Airbnb Host chat • 10% hold'
+            : 'Check-In PIN protected viewing',
+          counterpartName: target.ownerName,
+          counterpartRole: target.postedByRole,
+          verified: target.verified,
+          unread: 0,
+          isCommunityMember: !!matchedCommunity,
+          communityName: matchedCommunity?.name,
+          messages: [
+            {
+              id: `sys-init-${Date.now()}`,
+              sender: 'system',
+              text: 'No-Phone-Sharing Rule active. Agree on time, exact pin, and fee right here inside Nexa Hub.',
+              timestamp: 'Now',
+            },
+            bookingMsg,
+          ],
+        },
+        ...prev,
+      ]);
+    }
+
     pushNotification(
       'home',
-      isAirbnb ? 'Airbnb Held in Trusted Fund' : 'Viewing Held in Trusted Fund',
-      `KES ${amount.toLocaleString()} held safely. Share Check-In PIN ${pin} only when you meet.`
+      isAirbnb ? 'Stay Request Sent' : 'Viewing Request Sent',
+      `${target.buildingName}: ${booking.scheduledFor}. KES ${holdAmount.toLocaleString()} commitment hold placed safely in Trusted Fund.`
     );
-    return { ok: true, booking, message: `Check-In PIN ${pin} issued!` };
+
+    return {
+      ok: true,
+      threadId,
+      booking,
+      message: `Commitment hold of KES ${holdAmount.toLocaleString()} placed.`,
+    };
+  };
+
+  const createBooking = (listingId: string, scheduledFor: string) => {
+    const res = requestViewingWithHold(listingId, scheduledFor);
+    return { ok: res.ok, booking: res.booking, message: res.message };
+  };
+
+  const acceptBookingRequest = (bookingId: string) => {
+    const b = bookings.find((x) => x.id === bookingId);
+    if (!b) return { ok: false, message: 'Booking not found.' };
+    const nextStage = b.balanceDue === 0 ? 'paid' : 'accepted';
+    setBookings((prev) =>
+      prev.map((x) => (x.id === bookingId ? { ...x, stageStatus: nextStage } : x))
+    );
+    if (nextStage === 'paid') {
+      setUnlockedIds((prev) => Array.from(new Set([...prev, b.listingId])));
+    }
+    appendThreadSystemMessage(
+      b.threadId,
+      nextStage === 'paid'
+        ? 'Request accepted! No balance due. Exact GPS pin is now open — share Check-In PIN only when you meet.'
+        : `Request accepted for ${b.scheduledFor}! Balance due: KES ${b.balanceDue.toLocaleString()}. Exact GPS pin is now open inside the card.`
+    );
+    pushNotification(
+      'home',
+      'Booking Accepted',
+      `${b.scoutOrHostName} accepted ${b.buildingName} for ${b.scheduledFor}.`
+    );
+    return { ok: true, message: 'Booking request accepted!' };
+  };
+
+  const adjustBookingRequest = (
+    bookingId: string,
+    newDate: string,
+    newTotalFee: number,
+    note?: string
+  ) => {
+    const b = bookings.find((x) => x.id === bookingId);
+    if (!b) return { ok: false, message: 'Booking not found.' };
+    const cleanFee = Math.max(0, Math.round(newTotalFee));
+    const balanceDue = Math.max(0, cleanFee - b.holdAmount);
+    setBookings((prev) =>
+      prev.map((x) =>
+        x.id === bookingId
+          ? {
+              ...x,
+              scheduledFor: newDate.trim() || x.scheduledFor,
+              totalFee: cleanFee,
+              balanceDue,
+              stageStatus: 'adjusted',
+              adjustmentNote: note?.trim() || undefined,
+            }
+          : x
+      )
+    );
+    appendThreadSystemMessage(
+      b.threadId,
+      `Updated proposal: ${newDate.trim() || b.scheduledFor} • Total KES ${cleanFee.toLocaleString()} (KES ${b.holdAmount.toLocaleString()} hold credited).`
+    );
+    pushNotification(
+      'home',
+      'Booking Terms Updated',
+      `${b.buildingName} updated to ${newDate.trim() || b.scheduledFor} at KES ${cleanFee.toLocaleString()}.`
+    );
+    return { ok: true, message: 'Updated proposal sent to chat.' };
+  };
+
+  const declineBookingRequest = (bookingId: string) => {
+    const b = bookings.find((x) => x.id === bookingId);
+    if (!b) return { ok: false, refunded: 0, message: 'Booking not found.' };
+    const refunded = b.amountHeld;
+    if (refunded > 0) {
+      setWalletBalance((bal) => bal + refunded);
+    }
+    setBookings((prev) =>
+      prev.map((x) =>
+        x.id === bookingId
+          ? { ...x, status: 'refunded', stageStatus: 'declined', amountHeld: 0, balanceDue: 0 }
+          : x
+      )
+    );
+    appendThreadSystemMessage(
+      b.threadId,
+      refunded > 0
+        ? `Request declined. KES ${refunded.toLocaleString()} commitment hold auto-refunded to Nexa Wallet.`
+        : 'Request declined.'
+    );
+    pushNotification(
+      'home',
+      'Booking Declined • Auto-Refunded',
+      refunded > 0
+        ? `${b.buildingName} declined. KES ${refunded.toLocaleString()} returned to your Nexa Wallet.`
+        : `${b.buildingName} request declined.`
+    );
+    return { ok: true, refunded, message: `Refunded KES ${refunded.toLocaleString()} to wallet.` };
+  };
+
+  const payBookingBalance = (bookingId: string) => {
+    const b = bookings.find((x) => x.id === bookingId);
+    if (!b) return { ok: false, message: 'Booking not found.' };
+    if (b.balanceDue > walletBalance) {
+      return { ok: false, message: 'Insufficient Nexa Wallet balance.' };
+    }
+    if (b.balanceDue > 0) {
+      setWalletBalance((bal) => bal - b.balanceDue);
+    }
+    setUnlockedIds((prev) => Array.from(new Set([...prev, b.listingId])));
+    setBookings((prev) =>
+      prev.map((x) =>
+        x.id === bookingId
+          ? { ...x, amountHeld: x.totalFee, balanceDue: 0, stageStatus: 'paid' }
+          : x
+      )
+    );
+    appendThreadSystemMessage(
+      b.threadId,
+      `Balance paid! Total KES ${b.totalFee.toLocaleString()} held safely in Trusted Fund. Share Check-In PIN only when you meet in person.`
+    );
+    pushNotification(
+      'home',
+      'Balance Paid • Check-In PIN Ready',
+      `KES ${b.totalFee.toLocaleString()} held for ${b.buildingName}. Check-In PIN: ${b.checkInPin}.`
+    );
+    return { ok: true, message: `Balance paid! Check-In PIN: ${b.checkInPin}` };
   };
 
   const releaseCheckInPin = (bookingId: string, pin: string) => {
@@ -323,7 +703,13 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { ok: false, message: 'Incorrect Check-In PIN. Funds remain held.' };
     }
     setBookings((prev) =>
-      prev.map((x) => (x.id === bookingId ? { ...x, status: 'released' } : x))
+      prev.map((x) =>
+        x.id === bookingId ? { ...x, status: 'released', stageStatus: 'released' } : x
+      )
+    );
+    appendThreadSystemMessage(
+      b.threadId,
+      `Check-In PIN verified! KES ${b.amountHeld.toLocaleString()} released to ${b.scoutOrHostName}.`
     );
     pushNotification(
       'home',
@@ -344,16 +730,21 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     setWalletBalance((b) => b - c.monthlyFee);
     setJoinedCommunityIds((prev) => [...prev, communityId]);
+    setCommunities((prev) =>
+      prev.map((x) =>
+        x.id === communityId ? { ...x, members: x.members + 1 } : x
+      )
+    );
     const unlockedByComm = listings
-      .filter((l) => l.ownerId === c.scoutId && l.broadArea === c.broadArea)
+      .filter((l) => l.broadArea === c.broadArea)
       .map((l) => l.id);
     setUnlockedIds((prev) => Array.from(new Set([...prev, ...unlockedByComm])));
     pushNotification(
       'home',
       `Joined ${c.name}`,
-      `Paid KES ${c.monthlyFee}/mo. Exact locations inside ${c.broadArea} are now open to you.`
+      `Paid KES ${c.monthlyFee}/mo. Everything inside ${c.broadArea} is now free & unlocked (${c.members + 1} members).`
     );
-    return { ok: true, message: `Welcome to ${c.name}!` };
+    return { ok: true, message: `Welcome to ${c.name}! All houses inside are now free.` };
   };
 
   const createShopOrder = (productId: string) => {
@@ -385,6 +776,93 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       `100% (KES ${total.toLocaleString()}) held. Merchant sees 50% Reserved. Share Delivery Code ${code} on arrival.`
     );
     return { ok: true, order, message: `Order placed! Delivery Code: ${code}` };
+  };
+
+  const addToCart = (productId: string) => {
+    const p = products.find((x) => x.id === productId);
+    if (!p) return { ok: false, message: 'Product not found.' };
+    setCartItems((prev) => {
+      const existing = prev.find((c) => c.productId === productId);
+      if (existing) {
+        return prev.map((c) =>
+          c.productId === productId ? { ...c, quantity: c.quantity + 1 } : c
+        );
+      }
+      return [...prev, { productId, quantity: 1 }];
+    });
+    pushNotification('shop', 'Added to Cart', `${p.title} added to your cart.`);
+    return { ok: true, message: `${p.title} added to cart!` };
+  };
+
+  const removeFromCart = (productId: string) => {
+    setCartItems((prev) => prev.filter((c) => c.productId !== productId));
+    pushNotification('shop', 'Removed from Cart', 'Item removed from cart.');
+    return { ok: true, message: 'Removed from cart.' };
+  };
+
+  const getCartItem = (productId: string) => {
+    const item = cartItems.find((c) => c.productId === productId);
+    const product = products.find((p) => p.id === productId) ?? null;
+    return { item: item ?? null, product };
+  };
+
+  const toggleSaveProduct = (productId: string) => {
+    const exists = savedProductIds.includes(productId);
+    setSavedProductIds((prev) =>
+      exists ? prev.filter((id) => id !== productId) : [...prev, productId]
+    );
+    const p = products.find((x) => x.id === productId);
+    pushNotification(
+      'shop',
+      exists ? 'Unsaved' : 'Saved',
+      `${p?.title || 'Item'} ${exists ? 'removed from' : 'added to'} your saves.`
+    );
+    return { ok: true, message: exists ? 'Removed from saves.' : 'Saved!' };
+  };
+
+  const isProductSaved = (productId: string) => savedProductIds.includes(productId);
+
+  const bookService = (productId: string, scheduledFor?: string) => {
+    const p = products.find((x) => x.id === productId);
+    if (!p) return { ok: false, message: 'Product not found.' };
+    if (
+      p.category.startsWith('Salon') ||
+      p.category.startsWith('Massage') ||
+      p.category.startsWith('Repairs')
+    ) {
+      if (!scheduledFor) {
+        return { ok: false, message: 'Please select a date and time for the service.' };
+      }
+      const total = p.price;
+      if (total > walletBalance) {
+        return { ok: false, message: 'Insufficient Nexa Wallet balance.' };
+      }
+      setWalletBalance((b) => b - total);
+      const code = randomPin();
+      const order: ShopOrder = {
+        id: `ord-${Date.now()}`,
+        productId: p.id,
+        productTitle: p.title,
+        merchantName: p.merchantName,
+        shopArea: p.shopArea,
+        totalAmount: total,
+        deliveryFee: 0,
+        reservedAmount: Math.round(total * 0.5),
+        deliveryCode: code,
+        payoutDestination: 'Nexa Wallet',
+        status: 'in_transit',
+        scheduledFor,
+        isService: true,
+      };
+      setOrders((prev) => [order, ...prev]);
+      pushNotification(
+        'shop',
+        'Service Booked in Trusted Fund',
+        `Service booked for ${scheduledFor}. 100% (KES ${total.toLocaleString()}) held. Delivery Code: ${code}.`
+      );
+      return { ok: true, order, message: `Service booked! Delivery Code: ${code}.` };
+    }
+    return createShopOrder(productId);
   };
 
   const confirmDeliveryCode = (orderId: string, code: string) => {
@@ -535,6 +1013,21 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true, message: `${incoming.title} published to Shop!` };
   };
 
+  const addService: NexaContextValue['addService'] = (incoming) => {
+    const newItem: ServiceListing = {
+      ...incoming,
+      id: `svc-${Date.now()}`,
+      rating: 5.0,
+    };
+    setServices((prev) => [newItem, ...prev]);
+    pushNotification(
+      'shop',
+      'Service Added',
+      `${incoming.title} is now listed (${incoming.pricingMode}).`
+    );
+    return { ok: true, message: `${incoming.title} published!` };
+  };
+
   const value = useMemo<NexaContextValue>(
     () => ({
       themeMode,
@@ -542,6 +1035,19 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       toggleTheme,
       stage,
       setStage,
+      isGuest,
+      enterAsGuest,
+      guestPrompt,
+      requireAuth,
+      dismissGuestPrompt,
+      signInFromGuestPrompt,
+      dataSaver,
+      toggleDataSaver,
+      userPrefs,
+      updateUserPrefs,
+      resetUserPrefs,
+      activatedRoles,
+      activateRole,
       userName,
       setUserName,
       userPhone,
@@ -559,6 +1065,8 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       logout,
       listings,
       products,
+      services,
+      addService,
       communities,
       threads,
       notifications,
@@ -577,6 +1085,11 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       flagListing,
       toggleAvailability,
       createBooking,
+      requestViewingWithHold,
+      acceptBookingRequest,
+      adjustBookingRequest,
+      declineBookingRequest,
+      payBookingBalance,
       releaseCheckInPin,
       joinCommunity,
       createShopOrder,
@@ -585,11 +1098,24 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       openOrFindThread,
       addListing,
       addProduct,
+      cartItems,
+      savedProductIds,
+      addToCart,
+      removeFromCart,
+      getCartItem,
+      toggleSaveProduct,
+      isProductSaved,
+      bookService,
     }),
     [
       themeMode,
       palette,
       stage,
+      isGuest,
+      guestPrompt,
+      dataSaver,
+      userPrefs,
+      activatedRoles,
       userName,
       userPhone,
       role,
@@ -600,6 +1126,7 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       scoutListingsCount,
       listings,
       products,
+      services,
       communities,
       threads,
       notifications,

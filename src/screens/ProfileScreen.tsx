@@ -3,6 +3,7 @@ import {
   Alert,
   Modal,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -11,7 +12,11 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import { LinearGradient } from 'expo-linear-gradient';
 import { AppHeader } from '../components/AppHeader';
+import { getPhotosForListing } from '../components/AutoImageCarousel';
 import { Badge } from '../components/Badge';
 import {
   AMENITIES_LIST,
@@ -30,13 +35,24 @@ import {
   UserRole,
 } from '../types';
 
+type ProfileTab = 'posted' | 'activity' | 'saved' | 'starred' | 'following' | 'groups';
+
+const BANNER_PRESETS: { id: string; colors: readonly [string, string] }[] = [
+  { id: 'violet_teal', colors: ['#A855F7', '#14B8A6'] },
+  { id: 'sunset', colors: ['#F97316', '#EC4899'] },
+  { id: 'ocean', colors: ['#0284C7', '#059669'] },
+  { id: 'obsidian', colors: ['#1E293B', '#4F46E5'] },
+];
+
 export const ProfileScreen: React.FC = () => {
   const {
     themeMode,
     palette,
     toggleTheme,
     userName,
+    setUserName,
     userPhone,
+    setUserPhone,
     role,
     setRole,
     setStage,
@@ -50,6 +66,7 @@ export const ProfileScreen: React.FC = () => {
     followingIds,
     joinedCommunityIds,
     listings,
+    products,
     bookings,
     orders,
     toggleAvailability,
@@ -57,12 +74,60 @@ export const ProfileScreen: React.FC = () => {
     confirmDeliveryCode,
     addListing,
     addProduct,
+    isGuest,
+    dataSaver,
+    toggleDataSaver,
+    activatedRoles,
+    activateRole,
   } = useNexa();
+
+  const isScout = role === 'scout';
+  const isHost = role === 'host';
+  const isAirbnb = role === 'airbnb_host';
+  const isMerchant = role === 'merchant';
+  const isCreator = isScout || isHost || isAirbnb || isMerchant;
+  const meta = ROLE_META[role];
 
   const [pinDrafts, setPinDrafts] = useState<Record<string, string>>({});
   const [showAddListing, setShowAddListing] = useState(false);
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [settingsQuery, setSettingsQuery] = useState('');
+
+  // Editable profile fields (dedicated Edit Profile page)
+  const [username, setUsername] = useState(
+    userName.toLowerCase().replace(/\s+/g, '') || 'nexauser'
+  );
+  const [usernameDraft, setUsernameDraft] = useState(username);
+  const [nameDraft, setNameDraft] = useState(userName);
+  const [phoneDraft, setPhoneDraft] = useState(userPhone);
+  const [bio, setBio] = useState('Finding real homes & trusted local deals in Nairobi.');
+  const [bioDraft, setBioDraft] = useState(bio);
+  const [homeArea, setHomeArea] = useState<BroadArea>('Githurai 44');
+  const [areaDraft, setAreaDraft] = useState<BroadArea>('Githurai 44');
+  const [avatarUri, setAvatarUri] = useState<string | null>(null);
+  const [avatarDraft, setAvatarDraft] = useState<string | null>(null);
+  const [bannerUri, setBannerUri] = useState<string | null>(null);
+  const [bannerDraft, setBannerDraft] = useState<string | null>(null);
+  const [bannerPresetId, setBannerPresetId] = useState<string>('violet_teal');
+  const [bannerPresetDraft, setBannerPresetDraft] = useState<string>('violet_teal');
+
+  // Privacy & Notification toggles (Instagram / Facebook / X / Snapchat)
+  const [pushBookings, setPushBookings] = useState(true);
+  const [pushChats, setPushChats] = useState(true);
+  const [pushOffers, setPushOffers] = useState(false);
+  const [privateProfile, setPrivateProfile] = useState(false);
+  const [allowMsgRequests, setAllowMsgRequests] = useState<'Everyone' | 'Verified Only'>('Verified Only');
+
+  // Active profile content tab
+  const [activeTab, setActiveTab] = useState<ProfileTab>(isCreator ? 'posted' : 'saved');
+  const effectiveTab: ProfileTab =
+    !isCreator && (activeTab === 'posted' || activeTab === 'activity')
+      ? 'saved'
+      : isCreator && (activeTab === 'starred' || activeTab === 'following' || activeTab === 'groups')
+      ? 'posted'
+      : activeTab;
 
   // Add Listing state (role-gated)
   const [buildingName, setBuildingName] = useState('');
@@ -88,12 +153,69 @@ export const ProfileScreen: React.FC = () => {
   const [deliveryType, setDeliveryType] = useState<'free' | 'flat'>('free');
   const [deliveryFee, setDeliveryFee] = useState('300');
 
-  const isScout = role === 'scout';
-  const isHost = role === 'host';
-  const isAirbnb = role === 'airbnb_host';
-  const isMerchant = role === 'merchant';
-  const meta = ROLE_META[role];
   const savedListings = listings.filter((l) => savedIds.includes(l.id));
+  const starredListings = listings.filter((l) => starredIds.includes(l.id));
+  const handleSlug = `@${username.replace(/^@/, '') || 'nexauser'}`;
+
+  const q = settingsQuery.trim().toLowerCase();
+  const matchesSetting = (...terms: string[]) =>
+    !q || terms.some((t) => t.toLowerCase().includes(q));
+
+  const openEditProfile = () => {
+    setNameDraft(userName);
+    setUsernameDraft(username);
+    setPhoneDraft(userPhone);
+    setBioDraft(bio);
+    setAreaDraft(homeArea);
+    setAvatarDraft(avatarUri);
+    setBannerDraft(bannerUri);
+    setBannerPresetDraft(bannerPresetId);
+    setShowSettingsSheet(false);
+    setShowEditProfileModal(true);
+  };
+
+  const pickProfileImage = async (target: 'avatar' | 'banner') => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(
+        'Photo Permission Needed',
+        'Allow gallery access in your phone settings to upload a photo.'
+      );
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: target === 'avatar' ? [1, 1] : [16, 6],
+      quality: 0.85,
+    });
+    if (!result.canceled && result.assets[0]?.uri) {
+      if (target === 'avatar') setAvatarDraft(result.assets[0].uri);
+      else setBannerDraft(result.assets[0].uri);
+    }
+  };
+
+  const handleSaveProfile = () => {
+    if (nameDraft.trim()) setUserName(nameDraft.trim());
+    const cleanUser = usernameDraft.trim().toLowerCase().replace(/[^a-z0-9._]/g, '');
+    if (cleanUser) setUsername(cleanUser);
+    if (phoneDraft.trim()) setUserPhone(phoneDraft.trim());
+    setBio(bioDraft.trim());
+    setHomeArea(areaDraft);
+    setAvatarUri(avatarDraft);
+    setBannerUri(bannerDraft);
+    setBannerPresetId(bannerPresetDraft);
+    setShowEditProfileModal(false);
+  };
+
+  const handleShareProfile = async () => {
+    const text = `${userName} (${handleSlug}) • ${meta.label}\n${homeArea}, Nairobi • on Nexa Hub`;
+    try {
+      await Share.share({ message: text });
+    } catch {
+      Alert.alert('Share Profile', text);
+    }
+  };
 
   const handlePublishListing = () => {
     if (!buildingName.trim() || !plotNumber.trim()) {
@@ -122,7 +244,7 @@ export const ProfileScreen: React.FC = () => {
       postedByRole: isAirbnb ? 'airbnb_host' : isHost ? 'host' : 'scout',
       ownerId: isAirbnb ? 'me-abnb' : isHost ? 'me-host' : 'me-scout',
       ownerName: `${userName} (${meta.short})`,
-      ownerHandle: `@${userName.toLowerCase().replace(/\s+/g, '')}`,
+      ownerHandle: handleSlug,
       verified: true,
       buildingName: buildingName.trim(),
       plotNumber: plotNumber.trim(),
@@ -186,937 +308,1918 @@ export const ProfileScreen: React.FC = () => {
   };
 
   const roles: UserRole[] = ['seeker', 'scout', 'merchant', 'host', 'airbnb_host'];
+  const isDark = palette.mode === 'dark';
+  const bgGradient: readonly [string, string, string] = [palette.bg, palette.bg, palette.bg];
+  const selectedPreset =
+    BANNER_PRESETS.find((p) => p.id === bannerPresetId) || BANNER_PRESETS[0];
+  const coverGradient: readonly [string, string] = isDark && bannerPresetId === 'violet_teal'
+    ? ['#1E293B', '#0F172A']
+    : selectedPreset.colors;
+  const drawerBg = palette.bg;
+  const profileAccent = palette.accent;
+
+  const stats = isCreator
+    ? [
+        { num: isMerchant ? products.length : listings.length, label: isMerchant ? 'Products' : 'Listings', tab: 'posted' as ProfileTab },
+        { num: bookings.length + orders.length, label: 'Active', tab: 'activity' as ProfileTab },
+        { num: savedIds.length, label: 'Saved', tab: 'saved' as ProfileTab },
+        { num: followingIds.length, label: 'Following', tab: 'saved' as ProfileTab },
+      ]
+    : [
+        { num: savedIds.length, label: 'Saved', tab: 'saved' as ProfileTab },
+        { num: starredIds.length, label: 'Starred', tab: 'starred' as ProfileTab },
+        { num: followingIds.length, label: 'Following', tab: 'following' as ProfileTab },
+        { num: joinedCommunityIds.length, label: 'Groups', tab: 'groups' as ProfileTab },
+      ];
+
+  const tabs: { key: ProfileTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = isCreator
+    ? [
+        { key: 'posted', label: isMerchant ? 'Products' : 'Posted', icon: 'grid-outline' },
+        { key: 'activity', label: 'Activity', icon: 'pulse-outline' },
+        { key: 'saved', label: 'Saved', icon: 'bookmark-outline' },
+      ]
+    : [
+        { key: 'saved', label: 'Saved', icon: 'bookmark-outline' },
+        { key: 'starred', label: 'Starred', icon: 'star-outline' },
+        { key: 'following', label: 'Following', icon: 'people-outline' },
+        { key: 'groups', label: 'Groups', icon: 'compass-outline' },
+      ];
+
+  if (isGuest) {
+    return (
+      <View
+        style={[
+          styles.container,
+          { backgroundColor: palette.bg, padding: Spacing.xl, justifyContent: 'center' },
+        ]}
+      >
+        <View
+          style={{
+            backgroundColor: palette.surface,
+            borderRadius: Radii.xl,
+            borderWidth: 1,
+            borderColor: palette.border,
+            padding: Spacing.xl,
+            alignItems: 'center',
+          }}
+        >
+          <View
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: 28,
+              backgroundColor: palette.accentSoft,
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: Spacing.md,
+            }}
+          >
+            <Ionicons name="person-outline" size={26} color={palette.accent} />
+          </View>
+          <Text style={{ fontSize: 19, fontWeight: '900', color: palette.text, marginBottom: 6 }}>
+            Browsing as Guest
+          </Text>
+          <Text
+            style={{
+              fontSize: 13.5,
+              lineHeight: 20,
+              color: palette.textSecondary,
+              textAlign: 'center',
+              marginBottom: Spacing.lg,
+            }}
+          >
+            Create an account or sign in to save homes, unlock exact locations, book viewings, chat with Scouts, or list properties.
+          </Text>
+          <TouchableOpacity
+            style={[styles.primaryBtn, { width: '100%', backgroundColor: palette.primary }]}
+            onPress={() => setStage('auth')}
+          >
+            <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
+              Sign In / Create Account
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
 
   return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: palette.bg }]}
-      contentContainerStyle={styles.scrollPad}
+    <LinearGradient
+      colors={bgGradient}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.container}
     >
-      {/* Unified Header: Profile | centered Nexa Hub | two-line Settings/Activity button */}
-      <View style={{ marginBottom: Spacing.md }}>
-        <AppHeader
-          title="Profile"
-          eyebrow={meta.short.toUpperCase()}
-          rightIcon="reorder-two-outline"
-          onRightPress={() => setShowSettingsSheet(true)}
-        />
-      </View>
-
-      {/* Settings & Activity Sheet (opened via top-right two-line icon) */}
-      <Modal visible={showSettingsSheet} animationType="slide" transparent>
-        <View style={[styles.modalBackdrop, { backgroundColor: palette.overlay }]}>
-          <View style={[styles.modalSheet, { backgroundColor: palette.bg }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: palette.text }]}>
-                Settings & Activity
-              </Text>
-              <TouchableOpacity onPress={() => setShowSettingsSheet(false)}>
-                <Ionicons name="close-circle" size={28} color={palette.textMuted} />
-              </TouchableOpacity>
-            </View>
-
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: palette.surface, borderColor: palette.border },
-              ]}
-            >
-              <View style={[styles.settingRow, { borderTopWidth: 0 }]}>
-                <View style={styles.settingLeft}>
-                  <Ionicons
-                    name={themeMode === 'dark' ? 'moon' : 'sunny'}
-                    size={19}
-                    color={palette.accent}
-                  />
-                  <View>
-                    <Text style={[styles.settingTitle, { color: palette.text }]}>
-                      Dark Mode
-                    </Text>
-                    <Text style={[styles.settingSub, { color: palette.textSecondary }]}>
-                      Currently {themeMode === 'light' ? 'Light' : 'Dark'} mode
-                    </Text>
-                  </View>
-                </View>
-                <Switch
-                  value={themeMode === 'dark'}
-                  onValueChange={toggleTheme}
-                  trackColor={{ false: palette.borderStrong, true: palette.accent }}
-                />
-              </View>
-
-              <TouchableOpacity
-                style={[styles.settingRow, { borderTopColor: palette.border }]}
-                onPress={() => {
-                  setShowSettingsSheet(false);
-                  setStage('welcome');
-                }}
-              >
-                <View style={styles.settingLeft}>
-                  <Ionicons name="sparkles-outline" size={19} color={palette.textSecondary} />
-                  <Text style={[styles.settingTitle, { color: palette.text }]}>
-                    Replay Welcome Walkthrough
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.settingRow, { borderTopColor: palette.border }]}
-                onPress={() =>
-                  Alert.alert(
-                    'Privacy & Intermediary Terms',
-                    'Scouts confirm Permission Attestation before listing. Private caretaker phone numbers stay strictly internal.'
-                  )
-                }
-              >
-                <View style={styles.settingLeft}>
-                  <Ionicons name="document-text-outline" size={19} color={palette.textSecondary} />
-                  <Text style={[styles.settingTitle, { color: palette.text }]}>
-                    Privacy & Intermediary Terms
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.logoutBtn, { backgroundColor: palette.dangerSoft }]}
-                onPress={() => {
-                  setShowSettingsSheet(false);
-                  logout();
-                }}
-              >
-                <Ionicons name="log-out-outline" size={18} color={palette.danger} />
-                <Text style={[styles.logoutText, { color: palette.danger }]}>Log Out</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Identity & Wallet Card */}
-      <View
-        style={[
-          styles.heroCard,
-          { backgroundColor: palette.surface, borderColor: palette.border },
-        ]}
-      >
-        <View style={styles.heroTop}>
-          <View style={[styles.avatar, { backgroundColor: palette.accentSoft }]}>
-            <Ionicons
-              name={meta.icon as keyof typeof Ionicons.glyphMap}
-              size={24}
-              color={palette.accent}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.name, { color: palette.text }]}>{userName}</Text>
-            <Text style={[styles.roleLabel, { color: palette.accent }]}>
-              {meta.label} • {userPhone}
-            </Text>
-          </View>
-        </View>
-        <View
-          style={[
-            styles.walletStrip,
-            { backgroundColor: palette.bg, borderColor: palette.border },
-          ]}
-        >
-          <View>
-            <Text style={[styles.walletLabel, { color: palette.textMuted }]}>
-              NEXA WALLET (DEMO)
-            </Text>
-            <Text style={[styles.walletAmount, { color: palette.text }]}>
-              {formatKES(walletBalance)}
-            </Text>
-          </View>
-          <Badge label="Trusted Fund Ready" tone="emerald" icon="shield-checkmark" small />
-        </View>
-      </View>
-
-      {/* 4 Stats incl. Saved */}
-      <View style={styles.statsRow}>
-        {[
-          { num: savedIds.length, label: 'Saved' },
-          { num: starredIds.length, label: 'Starred' },
-          { num: followingIds.length, label: 'Following' },
-          { num: joinedCommunityIds.length, label: 'Groups' },
-        ].map((st) => (
-          <View
-            key={st.label}
-            style={[
-              styles.statBox,
-              { backgroundColor: palette.surface, borderColor: palette.border },
-            ]}
-          >
-            <Text style={[styles.statNum, { color: palette.text }]}>{st.num}</Text>
-            <Text style={[styles.statLabel, { color: palette.textSecondary }]}>
-              {st.label}
-            </Text>
-          </View>
-        ))}
-      </View>
-
-      {/* Role Switcher */}
-      <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-        Switch Active Role (Preview All Profiles)
-      </Text>
       <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ marginBottom: Spacing.lg }}
+        style={styles.container}
+        contentContainerStyle={styles.scrollPad}
+        showsVerticalScrollIndicator={false}
       >
-        {roles.map((r) => {
-          const active = role === r;
-          return (
-            <TouchableOpacity
-              key={r}
-              style={[
-                styles.rolePill,
-                {
-                  backgroundColor: active ? palette.primary : palette.surface,
-                  borderColor: active ? palette.primary : palette.borderStrong,
-                },
-              ]}
-              onPress={() => setRole(r)}
-            >
-              <Text
-                style={[
-                  styles.rolePillText,
-                  { color: active ? palette.primaryFg : palette.textSecondary },
-                ]}
-              >
-                {ROLE_META[r].short}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      {/* Role-specific Tools */}
-      {isScout && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.text }]}>
-            Paid Community Progress
-          </Text>
-          <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
-            {scoutListingsCount} / 100 verified listings to unlock your Githurai 44 Community
-          </Text>
-          <View
-            style={[styles.progressTrack, { backgroundColor: palette.surfaceMuted }]}
-          >
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  width: `${Math.min(100, scoutListingsCount)}%`,
-                  backgroundColor: palette.accent,
-                },
-              ]}
-            />
-          </View>
-          <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: palette.primary }]}
-            onPress={() => setShowAddListing(true)}
-          >
-            <Ionicons name="add-circle-outline" size={18} color={palette.primaryFg} />
-            <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
-              Add Plot / Apartment Listing
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {isHost && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.text }]}>
-            Landlord / Owner Tools
-          </Text>
-          <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
-            List your own plots directly. FREE exact GPS pin & rent—no Scout booking fee.
-          </Text>
-          <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: palette.primary }]}
-            onPress={() => setShowAddListing(true)}
-          >
-            <Ionicons name="add-circle-outline" size={18} color={palette.primaryFg} />
-            <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
-              Add My Plot / Apartment
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {isAirbnb && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.text }]}>
-            Airbnb Host Studio
-          </Text>
-          <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
-            Exclusive to Airbnb Hosts—no Scouts. Guests book directly with you.
-          </Text>
-          <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: palette.primary }]}
-            onPress={() => setShowAddListing(true)}
-          >
-            <Ionicons name="bed-outline" size={18} color={palette.primaryFg} />
-            <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
-              Add Airbnb Stay
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {isMerchant && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.text }]}>
-            Merchant Shop Tools
-          </Text>
-          <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
-            Default payout when Delivery Code confirms:
-          </Text>
-          <View style={styles.payoutRow}>
-            {(['M-Pesa', 'Nexa Wallet'] as const).map((dest) => (
-              <TouchableOpacity
-                key={dest}
-                style={[
-                  styles.payoutBtn,
-                  {
-                    backgroundColor:
-                      payoutDestination === dest ? palette.primary : palette.bg,
-                    borderColor:
-                      payoutDestination === dest
-                        ? palette.primary
-                        : palette.borderStrong,
-                  },
-                ]}
-                onPress={() => setPayoutDestination(dest)}
-              >
-                <Text
-                  style={[
-                    styles.payoutText,
-                    {
-                      color:
-                        payoutDestination === dest
-                          ? palette.primaryFg
-                          : palette.textSecondary,
-                    },
-                  ]}
-                >
-                  {dest}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: palette.primary }]}
-            onPress={() => setShowAddProduct(true)}
-          >
-            <Ionicons name="add-circle-outline" size={18} color={palette.primaryFg} />
-            <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
-              Add Product to Shop
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* Saved Listings */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.surface, borderColor: palette.border },
-        ]}
-      >
-        <Text style={[styles.cardTitle, { color: palette.text }]}>
-          Saved Homes ({savedListings.length})
-        </Text>
-        {savedListings.length === 0 ? (
-          <Text style={[styles.cardSub, { color: palette.textSecondary, marginBottom: 0 }]}>
-            Tap the bookmark icon on any listing in Home to save it here.
-          </Text>
-        ) : (
-          savedListings.map((l) => (
-            <View
-              key={l.id}
-              style={[styles.savedRow, { borderTopColor: palette.border }]}
-            >
-              <Ionicons name="bookmark" size={16} color={palette.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.savedName, { color: palette.text }]}>
-                  {l.buildingName}
-                </Text>
-                <Text style={[styles.savedMeta, { color: palette.textSecondary }]}>
-                  {l.broadArea} • {l.ownerName}
-                </Text>
-              </View>
-            </View>
-          ))
-        )}
-      </View>
-
-      {/* Active Home Bookings (Check-In PIN) */}
-      {bookings.length > 0 && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.text }]}>
-            Home Bookings • Check-In PIN
-          </Text>
-          {bookings.map((b) => (
-            <View
-              key={b.id}
-              style={[styles.escrowItem, { borderTopColor: palette.border }]}
-            >
-              <Text style={[styles.escrowItemTitle, { color: palette.text }]}>
-                {b.buildingName} ({b.broadArea})
-              </Text>
-              <Text style={[styles.escrowItemMeta, { color: palette.textSecondary }]}>
-                {formatKES(b.amountHeld)} • {b.status.toUpperCase()} • PIN:{' '}
-                <Text style={{ fontWeight: '800', color: palette.accent }}>
-                  {b.checkInPin}
-                </Text>
-              </Text>
-              {b.status === 'held' && (
-                <View style={styles.verifyRow}>
-                  <TextInput
-                    style={[
-                      styles.pinInput,
-                      {
-                        backgroundColor: palette.bg,
-                        borderColor: palette.borderStrong,
-                        color: palette.text,
-                      },
-                    ]}
-                    value={pinDrafts[b.id] || ''}
-                    onChangeText={(v) => setPinDrafts((p) => ({ ...p, [b.id]: v }))}
-                    placeholder="Enter Check-In PIN"
-                    placeholderTextColor={palette.textMuted}
-                    keyboardType="number-pad"
-                  />
-                  <TouchableOpacity
-                    style={[styles.verifyBtn, { backgroundColor: palette.emerald }]}
-                    onPress={() => {
-                      const res = releaseCheckInPin(b.id, pinDrafts[b.id] || '');
-                      Alert.alert(res.ok ? 'Released' : 'Check PIN', res.message);
-                    }}
-                  >
-                    <Text style={styles.verifyBtnText}>Release</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          ))}
-        </View>
-      )}
-
-      {/* Active Shop Orders (Delivery Code + 50% Reserved) */}
-      {orders.length > 0 && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.text }]}>
-            Shop Orders • Delivery Code
-          </Text>
-          {orders.map((o) => (
-            <View
-              key={o.id}
-              style={[styles.escrowItem, { borderTopColor: palette.border }]}
-            >
-              <Text style={[styles.escrowItemTitle, { color: palette.text }]}>
-                {o.productTitle}
-              </Text>
-              <Text style={[styles.escrowItemMeta, { color: palette.textSecondary }]}>
-                {formatKES(o.totalAmount)} • 50% Reserved: {formatKES(o.reservedAmount)} • Code:{' '}
-                <Text style={{ fontWeight: '800', color: palette.emerald }}>
-                  {o.deliveryCode}
-                </Text>
-              </Text>
-              {o.status === 'in_transit' && (
-                <View style={styles.verifyRow}>
-                  <TextInput
-                    style={[
-                      styles.pinInput,
-                      {
-                        backgroundColor: palette.bg,
-                        borderColor: palette.borderStrong,
-                        color: palette.text,
-                      },
-                    ]}
-                    value={pinDrafts[o.id] || ''}
-                    onChangeText={(v) => setPinDrafts((p) => ({ ...p, [o.id]: v }))}
-                    placeholder="Delivery Code"
-                    placeholderTextColor={palette.textMuted}
-                    keyboardType="number-pad"
-                  />
-                  <TouchableOpacity
-                    style={[styles.verifyBtn, { backgroundColor: palette.emerald }]}
-                    onPress={() => {
-                      const res = confirmDeliveryCode(o.id, pinDrafts[o.id] || '');
-                      Alert.alert(res.ok ? 'Delivered!' : 'Check Code', res.message);
-                    }}
-                  >
-                    <Text style={styles.verifyBtnText}>Confirm</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          ))}
-        </View>
-      )}
-
-      {/* Availability Heartbeat (Scout / Host) */}
-      {(isScout || isHost) && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.text }]}>
-            Availability Heartbeat
-          </Text>
-          {listings.slice(0, 3).map((l) => (
-            <View
-              key={l.id}
-              style={[styles.availRow, { borderTopColor: palette.border }]}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.availName, { color: palette.text }]}>
-                  {l.buildingName}
-                </Text>
-                <Text style={[styles.availMeta, { color: palette.textSecondary }]}>
-                  {l.broadArea} • Checked {l.lastHeartbeatDaysAgo}d ago
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={[
-                  styles.availBtn,
-                  {
-                    backgroundColor:
-                      l.availability === 'available'
-                        ? palette.emeraldSoft
-                        : palette.dangerSoft,
-                  },
-                ]}
-                onPress={() => toggleAvailability(l.id)}
-              >
-                <Text
-                  style={[
-                    styles.availBtnText,
-                    {
-                      color:
-                        l.availability === 'available'
-                          ? palette.emeraldText
-                          : palette.danger,
-                    },
-                  ]}
-                >
-                  {l.availability === 'available' ? 'Available' : 'Mark Available'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {/* Settings & Logout */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.surface, borderColor: palette.border },
-        ]}
-      >
-        <Text style={[styles.cardTitle, { color: palette.text }]}>Settings</Text>
-
-        <View style={[styles.settingRow, { borderTopColor: palette.border }]}>
-          <View style={styles.settingLeft}>
-            <Ionicons
-              name={themeMode === 'dark' ? 'moon' : 'sunny'}
-              size={19}
-              color={palette.accent}
-            />
-            <View>
-              <Text style={[styles.settingTitle, { color: palette.text }]}>
-                Dark Mode
-              </Text>
-              <Text style={[styles.settingSub, { color: palette.textSecondary }]}>
-                Currently using {themeMode === 'light' ? 'Light' : 'Dark'} mode
-              </Text>
-            </View>
-          </View>
-          <Switch
-            value={themeMode === 'dark'}
-            onValueChange={toggleTheme}
-            trackColor={{ false: palette.borderStrong, true: palette.accent }}
+        {/* Top Bar: Profile | right-side Nexa Logo + two-line Settings/Activity button */}
+        <View style={{ marginBottom: Spacing.md }}>
+          <AppHeader
+            title="Profile"
+            eyebrow={meta.short.toUpperCase()}
+            rightIcon="reorder-two-outline"
+            onRightPress={() => {
+              setSettingsQuery('');
+              setShowSettingsSheet(true);
+            }}
           />
         </View>
 
-        <TouchableOpacity
-          style={[styles.settingRow, { borderTopColor: palette.border }]}
-          onPress={() => setStage('welcome')}
+        {/* Full-Height Slide-In Settings & Activity Drawer (Instagram + FB + X + Snap structure) */}
+        <Modal
+          visible={showSettingsSheet}
+          animationType="fade"
+          transparent
+          onRequestClose={() => setShowSettingsSheet(false)}
         >
-          <View style={styles.settingLeft}>
-            <Ionicons name="sparkles-outline" size={19} color={palette.textSecondary} />
-            <Text style={[styles.settingTitle, { color: palette.text }]}>
-              Replay Welcome Walkthrough
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.settingRow, { borderTopColor: palette.border }]}
-          onPress={() =>
-            Alert.alert(
-              'Privacy & Intermediary Terms',
-              'Nexa Hub connects Seekers, Scouts, Hosts, and local Merchants. Scouts must confirm Permission Attestation before listing, and private caretaker phone numbers stay strictly internal.'
-            )
-          }
-        >
-          <View style={styles.settingLeft}>
-            <Ionicons
-              name="document-text-outline"
-              size={19}
-              color={palette.textSecondary}
+          <View style={[styles.drawerBackdrop, { backgroundColor: palette.overlay }]}>
+            <TouchableOpacity
+              style={{ flex: 1 }}
+              activeOpacity={1}
+              onPress={() => setShowSettingsSheet(false)}
             />
-            <Text style={[styles.settingTitle, { color: palette.text }]}>
-              Privacy & Intermediary Terms
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.logoutBtn, { backgroundColor: palette.dangerSoft }]}
-          onPress={() =>
-            Alert.alert('Log Out', 'Are you sure you want to log out of Nexa Hub?', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Log Out', style: 'destructive', onPress: logout },
-            ])
-          }
-        >
-          <Ionicons name="log-out-outline" size={18} color={palette.danger} />
-          <Text style={[styles.logoutText, { color: palette.danger }]}>Log Out</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Add Listing Modal */}
-      <Modal visible={showAddListing} animationType="slide" transparent>
-        <View style={[styles.modalBackdrop, { backgroundColor: palette.overlay }]}>
-          <View style={[styles.modalSheet, { backgroundColor: palette.bg }]}>
-            <ScrollView>
-              <View style={styles.modalHeader}>
+            <View
+              style={[
+                styles.drawerPanel,
+                { backgroundColor: drawerBg, borderLeftColor: palette.border },
+              ]}
+            >
+              <View style={styles.drawerHeader}>
                 <Text style={[styles.modalTitle, { color: palette.text }]}>
-                  {isAirbnb ? 'Add Airbnb Stay' : 'Add Plot / Apartment'}
+                  Settings & Activity
                 </Text>
-                <TouchableOpacity onPress={() => setShowAddListing(false)}>
+                <TouchableOpacity onPress={() => setShowSettingsSheet(false)}>
                   <Ionicons name="close-circle" size={28} color={palette.textMuted} />
                 </TouchableOpacity>
               </View>
 
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Building / Plot Name</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]}
-                value={buildingName}
-                onChangeText={setBuildingName}
-                placeholder="e.g., Upendo Court"
-                placeholderTextColor={palette.textMuted}
-              />
-
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Plot / Building Number</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]}
-                value={plotNumber}
-                onChangeText={setPlotNumber}
-                placeholder="e.g., G44-305"
-                placeholderTextColor={palette.textMuted}
-              />
-
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Broad Area</Text>
-              <View style={styles.chipsWrap}>
-                {NAIROBI_AREAS.map((a) => (
-                  <TouchableOpacity
-                    key={a}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: broadArea === a ? palette.primary : palette.surface,
-                        borderColor: broadArea === a ? palette.primary : palette.borderStrong,
-                      },
-                    ]}
-                    onPress={() => setBroadArea(a)}
-                  >
-                    <Text style={[styles.chipText, { color: broadArea === a ? palette.primaryFg : palette.textSecondary }]}>{a}</Text>
+              {/* Search Settings bar (Instagram style) */}
+              <View
+                style={[
+                  styles.searchBox,
+                  { backgroundColor: palette.surface, borderColor: palette.border },
+                ]}
+              >
+                <Ionicons name="search-outline" size={16} color={palette.textMuted} />
+                <TextInput
+                  style={[styles.searchInput, { color: palette.text }]}
+                  value={settingsQuery}
+                  onChangeText={setSettingsQuery}
+                  placeholder="Search settings, privacy, wallet..."
+                  placeholderTextColor={palette.textMuted}
+                />
+                {settingsQuery.length > 0 && (
+                  <TouchableOpacity onPress={() => setSettingsQuery('')}>
+                    <Ionicons name="close-circle" size={16} color={palette.textMuted} />
                   </TouchableOpacity>
-                ))}
+                )}
               </View>
 
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Nearby Landmark</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]}
-                value={landmarkName}
-                onChangeText={setLandmarkName}
-              />
-
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Unit Types (Multi-select)</Text>
-              <View style={styles.chipsWrap}>
-                {UNIT_TYPES.map((u) => {
-                  const active = selectedUnits.includes(u);
-                  return (
-                    <TouchableOpacity
-                      key={u}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: active ? palette.primary : palette.surface,
-                          borderColor: active ? palette.primary : palette.borderStrong,
-                        },
-                      ]}
-                      onPress={() =>
-                        setSelectedUnits((prev) =>
-                          prev.includes(u) ? prev.filter((x) => x !== u) : [...prev, u]
-                        )
-                      }
-                    >
-                      <Text style={[styles.chipText, { color: active ? palette.primaryFg : palette.textSecondary }]}>{u}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Amenities</Text>
-              <View style={styles.chipsWrap}>
-                {AMENITIES_LIST.map((am) => {
-                  const active = selectedAmenities.includes(am);
-                  return (
-                    <TouchableOpacity
-                      key={am}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: active ? palette.accent : palette.surface,
-                          borderColor: active ? palette.accent : palette.borderStrong,
-                        },
-                      ]}
-                      onPress={() =>
-                        setSelectedAmenities((prev) =>
-                          prev.includes(am) ? prev.filter((x) => x !== am) : [...prev, am]
-                        )
-                      }
-                    >
-                      <Text style={[styles.chipText, { color: active ? '#FFFFFF' : palette.textSecondary }]}>{am}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {isAirbnb ? (
-                <>
-                  <Text style={[styles.label, { color: palette.textSecondary }]}>Nightly Rate (KES)</Text>
-                  <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={nightlyRate} onChangeText={setNightlyRate} keyboardType="number-pad" />
-                </>
-              ) : (
-                <>
-                  <Text style={[styles.label, { color: palette.textSecondary }]}>Monthly Rent (KES)</Text>
-                  <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={rentInput} onChangeText={setRentInput} keyboardType="number-pad" />
-                  <Text style={[styles.label, { color: palette.textSecondary }]}>
-                    Location Unlock Fee {isScout ? '(Capped KES 100–200)' : '(0 = Free GPS Pin)'}
-                  </Text>
-                  <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={unlockFee} onChangeText={setUnlockFee} keyboardType="number-pad" />
-                </>
-              )}
-
-              {isScout && (
-                <>
-                  <Text style={[styles.label, { color: palette.textSecondary }]}>Rent Visibility Mode</Text>
-                  <View style={styles.chipsWrap}>
-                    <TouchableOpacity
-                      style={[styles.chip, { backgroundColor: rentVisibility === 'location_only' ? palette.primary : palette.surface, borderColor: palette.borderStrong }]}
-                      onPress={() => setRentVisibility('location_only')}
-                    >
-                      <Text style={[styles.chipText, { color: rentVisibility === 'location_only' ? palette.primaryFg : palette.textSecondary }]}>Show Rent Freely</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.chip, { backgroundColor: rentVisibility === 'location_and_rent' ? palette.primary : palette.surface, borderColor: palette.borderStrong }]}
-                      onPress={() => setRentVisibility('location_and_rent')}
-                    >
-                      <Text style={[styles.chipText, { color: rentVisibility === 'location_and_rent' ? palette.primaryFg : palette.textSecondary }]}>Hide Rent inside Unlock</Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  <Text style={[styles.label, { color: palette.textSecondary }]}>Booked Viewing Fee (KES)</Text>
-                  <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={viewingFee} onChangeText={setViewingFee} keyboardType="number-pad" />
-
-                  <Text style={[styles.label, { color: palette.textSecondary }]}>
-                    Private Caretaker Phone (Internal Only)
-                  </Text>
-                  <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={caretakerPhone} onChangeText={setCaretakerPhone} keyboardType="phone-pad" placeholder="+2547..." placeholderTextColor={palette.textMuted} />
-
-                  <TouchableOpacity
-                    style={styles.checkRow}
-                    onPress={() => setPermissionChecked((v) => !v)}
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ paddingBottom: 34 }}
+              >
+                {/* Wallet right at the top of Settings */}
+                {matchesSetting('wallet', 'balance', 'payout', 'm-pesa', 'money') && (
+                  <View
+                    style={[
+                      styles.drawerWalletCard,
+                      { backgroundColor: palette.surface, borderColor: palette.border },
+                    ]}
                   >
-                    <Ionicons
-                      name={permissionChecked ? 'checkbox' : 'square-outline'}
-                      size={22}
-                      color={permissionChecked ? palette.emerald : palette.textSecondary}
-                    />
-                    <Text style={[styles.checkText, { color: palette.textSecondary }]}>
-                      Permission Attestation: I confirm I received permission from the Host/Caretaker to film and list this property.
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View>
+                        <Text style={[styles.walletLabel, { color: palette.textMuted }]}>
+                          NEXA WALLET BALANCE
+                        </Text>
+                        <Text style={[styles.walletAmount, { color: palette.text }]}>
+                          {formatKES(walletBalance)}
+                        </Text>
+                      </View>
+                      <Badge label="Protected" tone="emerald" icon="shield-checkmark" small />
+                    </View>
+                    <View style={[styles.payoutRow, { marginTop: 10, marginBottom: 0 }]}>
+                      {(['M-Pesa', 'Nexa Wallet'] as const).map((dest) => (
+                        <TouchableOpacity
+                          key={dest}
+                          style={[
+                            styles.payoutBtn,
+                            {
+                              backgroundColor:
+                                payoutDestination === dest ? palette.primary : palette.bg,
+                              borderColor:
+                                payoutDestination === dest
+                                  ? palette.primary
+                                  : palette.borderStrong,
+                            },
+                          ]}
+                          onPress={() => setPayoutDestination(dest)}
+                        >
+                          <Text
+                            style={[
+                              styles.payoutText,
+                              {
+                                color:
+                                  payoutDestination === dest
+                                    ? palette.primaryFg
+                                    : palette.textSecondary,
+                              },
+                            ]}
+                          >
+                            {dest}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                {/* 1. ACCOUNTS CENTER (Meta / IG / FB / X) */}
+                {matchesSetting('account', 'name', 'phone', 'bio', 'password', 'security', 'device', 'session', 'role') && (
+                  <>
+                    <Text style={[styles.drawerSection, { color: palette.textMuted }]}>
+                      ACCOUNTS CENTER
+                    </Text>
+                    <View
+                      style={[
+                        styles.card,
+                        { backgroundColor: palette.surface, borderColor: palette.border, paddingVertical: 4 },
+                      ]}
+                    >
+                      {matchesSetting('name', 'phone', 'bio', 'area', 'profile', 'account', 'edit', 'photo', 'banner') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopWidth: 0 }]}
+                          onPress={openEditProfile}
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="person-circle-outline" size={20} color={profileAccent} />
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.settingTitle, { color: palette.text }]}>
+                                Edit Profile & Photos
+                              </Text>
+                              <Text style={[styles.settingSub, { color: palette.textSecondary }]} numberOfLines={1}>
+                                {userName} • {handleSlug} • {homeArea}
+                              </Text>
+                            </View>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('password', 'security', '2fa', 'otp', 'login') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() =>
+                            Alert.alert(
+                              'Password & Security',
+                              'Phone OTP login is active. Two-step verification (2FA) and recovery email will link here when the live backend connects.'
+                            )
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="lock-closed-outline" size={19} color={palette.textSecondary} />
+                            <View>
+                              <Text style={[styles.settingTitle, { color: palette.text }]}>
+                                Password & Security
+                              </Text>
+                              <Text style={[styles.settingSub, { color: palette.textMuted }]}>
+                                Phone OTP • 2FA ready
+                              </Text>
+                            </View>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('device', 'session', 'logged in', 'security') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() =>
+                            Alert.alert(
+                              'Active Sessions',
+                              'This device (Expo Go) is currently signed in. Remote sign-out across devices will be available in the live release.'
+                            )
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="phone-portrait-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Linked Devices & Sessions
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('role', 'account type', 'switch', 'professional') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() => {
+                            const idx = roles.indexOf(role);
+                            const next = roles[(idx + 1) % roles.length];
+                            setRole(next);
+                          }}
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="swap-horizontal-outline" size={19} color={palette.textSecondary} />
+                            <View>
+                              <Text style={[styles.settingTitle, { color: palette.text }]}>
+                                Account Type
+                              </Text>
+                              <Text style={[styles.settingSub, { color: profileAccent, fontWeight: '700' }]}>
+                                {meta.label} (tap to switch)
+                              </Text>
+                            </View>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </>
+                )}
+
+                {/* 2. HOW YOU USE NEXA (Your Activity, Notifications, Theme, Data) */}
+                {matchesSetting('activity', 'saved', 'theme', 'dark', 'mode', 'notification', 'push', 'alert', 'data', 'saver', 'welcome') && (
+                  <>
+                    <Text style={[styles.drawerSection, { color: palette.textMuted }]}>
+                      HOW YOU USE NEXA
+                    </Text>
+                    <View
+                      style={[
+                        styles.card,
+                        { backgroundColor: palette.surface, borderColor: palette.border, paddingVertical: 4 },
+                      ]}
+                    >
+                      {matchesSetting('activity', 'saved', 'order', 'booking') && (
+                        <View style={[styles.settingRow, { borderTopWidth: 0 }]}>
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="time-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Your Activity
+                            </Text>
+                          </View>
+                          <Text style={[styles.settingSub, { color: profileAccent, fontWeight: '800' }]}>
+                            {savedIds.length} saved • {bookings.length + orders.length} active
+                          </Text>
+                        </View>
+                      )}
+
+                      {matchesSetting('theme', 'dark', 'mode', 'display', 'light') && (
+                        <View style={[styles.settingRow, { borderTopColor: palette.border }]}>
+                          <View style={styles.settingLeft}>
+                            <Ionicons
+                              name={themeMode === 'dark' ? 'moon' : 'sunny'}
+                              size={19}
+                              color={palette.accent}
+                            />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Dark Mode
+                            </Text>
+                          </View>
+                          <Switch
+                            value={themeMode === 'dark'}
+                            onValueChange={toggleTheme}
+                            trackColor={{ false: palette.borderStrong, true: profileAccent }}
+                          />
+                        </View>
+                      )}
+
+                      {matchesSetting('notification', 'push', 'alert', 'booking') && (
+                        <View style={[styles.settingRow, { borderTopColor: palette.border }]}>
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="notifications-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Bookings & PIN Alerts
+                            </Text>
+                          </View>
+                          <Switch
+                            value={pushBookings}
+                            onValueChange={setPushBookings}
+                            trackColor={{ false: palette.borderStrong, true: profileAccent }}
+                          />
+                        </View>
+                      )}
+
+                      {matchesSetting('notification', 'chat', 'message') && (
+                        <View style={[styles.settingRow, { borderTopColor: palette.border }]}>
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="chatbubble-ellipses-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Chat Notifications
+                            </Text>
+                          </View>
+                          <Switch
+                            value={pushChats}
+                            onValueChange={setPushChats}
+                            trackColor={{ false: palette.borderStrong, true: profileAccent }}
+                          />
+                        </View>
+                      )}
+
+                      {matchesSetting('offer', 'deal', 'promo', 'alert') && (
+                        <View style={[styles.settingRow, { borderTopColor: palette.border }]}>
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="pricetag-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Offers & Deal Alerts
+                            </Text>
+                          </View>
+                          <Switch
+                            value={pushOffers}
+                            onValueChange={setPushOffers}
+                            trackColor={{ false: palette.borderStrong, true: profileAccent }}
+                          />
+                        </View>
+                      )}
+
+                      {matchesSetting('data', 'saver', 'media', 'bandwidth') && (
+                        <View style={[styles.settingRow, { borderTopColor: palette.border }]}>
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="cellular-outline" size={19} color={palette.textSecondary} />
+                            <View>
+                              <Text style={[styles.settingTitle, { color: palette.text }]}>
+                                Data Saver
+                              </Text>
+                              <Text style={[styles.settingSub, { color: palette.textMuted }]}>
+                                Lighter previews on mobile data
+                              </Text>
+                            </View>
+                          </View>
+                          <Switch
+                            value={dataSaver}
+                            onValueChange={toggleDataSaver}
+                            trackColor={{ false: palette.borderStrong, true: profileAccent }}
+                          />
+                        </View>
+                      )}
+
+                      {matchesSetting('welcome', 'walkthrough', 'tour') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() => {
+                            setShowSettingsSheet(false);
+                            setStage('welcome');
+                          }}
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="sparkles-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Replay Welcome Walkthrough
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </>
+                )}
+
+                {/* 3. WHO CAN SEE & INTERACT (IG / FB / Snapchat Privacy) */}
+                {matchesSetting('privacy', 'private', 'block', 'message', 'location', 'who can') && (
+                  <>
+                    <Text style={[styles.drawerSection, { color: palette.textMuted }]}>
+                      WHO CAN SEE & INTERACT
+                    </Text>
+                    <View
+                      style={[
+                        styles.card,
+                        { backgroundColor: palette.surface, borderColor: palette.border, paddingVertical: 4 },
+                      ]}
+                    >
+                      {matchesSetting('private', 'privacy', 'account') && (
+                        <View style={[styles.settingRow, { borderTopWidth: 0 }]}>
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="eye-off-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Private Profile
+                            </Text>
+                          </View>
+                          <Switch
+                            value={privateProfile}
+                            onValueChange={setPrivateProfile}
+                            trackColor={{ false: palette.borderStrong, true: profileAccent }}
+                          />
+                        </View>
+                      )}
+
+                      {matchesSetting('message', 'chat', 'who can', 'interact') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() =>
+                            setAllowMsgRequests((prev) =>
+                              prev === 'Everyone' ? 'Verified Only' : 'Everyone'
+                            )
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="mail-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Who Can Message Me
+                            </Text>
+                          </View>
+                          <Text style={[styles.settingSub, { color: profileAccent, fontWeight: '700' }]}>
+                            {allowMsgRequests}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('location', 'gps', 'privacy', 'address') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() =>
+                            Alert.alert(
+                              'Location Privacy',
+                              'Exact plot addresses and caretaker numbers stay hidden until unlocked or booked. Only broad areas (e.g. Githurai 44) are shown publicly.'
+                            )
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="location-outline" size={19} color={palette.emerald} />
+                            <View>
+                              <Text style={[styles.settingTitle, { color: palette.text }]}>
+                                Location Privacy
+                              </Text>
+                              <Text style={[styles.settingSub, { color: palette.emerald }]}>
+                                Exact address hidden by default
+                              </Text>
+                            </View>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('block', 'restricted', 'report') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() =>
+                            Alert.alert('Blocked Accounts', 'You have 0 blocked accounts.')
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="ban-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Blocked Accounts
+                            </Text>
+                          </View>
+                          <Text style={[styles.settingSub, { color: palette.textMuted }]}>0</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </>
+                )}
+
+                {/* 4. HELP, SUPPORT & LEGAL */}
+                {matchesSetting('help', 'support', 'dispute', 'privacy', 'policy', 'terms', 'legal', 'earb', 'cbk', 'compliance') && (
+                  <>
+                    <Text style={[styles.drawerSection, { color: palette.textMuted }]}>
+                      HELP & LEGAL
+                    </Text>
+                    <View
+                      style={[
+                        styles.card,
+                        { backgroundColor: palette.surface, borderColor: palette.border, paddingVertical: 4 },
+                      ]}
+                    >
+                      {matchesSetting('help', 'support', 'dispute', 'report') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopWidth: 0 }]}
+                          onPress={() =>
+                            Alert.alert(
+                              'Help & Dispute Support',
+                              'Flag any listing from its detail page. Reports enter staged review where both parties can submit evidence and appeal before penalties apply.'
+                            )
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="help-buoy-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Help Center & Disputes
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('privacy', 'policy', 'data') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() =>
+                            Alert.alert(
+                              'Privacy Policy',
+                              'Exact house addresses stay hidden until unlocked. Caretaker phone numbers are stored privately for verification and are never exposed to Seekers.'
+                            )
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="shield-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Privacy Policy
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('terms', 'fees', 'refund', 'dispute') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() =>
+                            Alert.alert(
+                              'Fees, Refunds & Disputes',
+                              'Unlock fees paid on a listing are credited toward booked viewings (no double charge). Unanswered requests expire after 2h and auto-refund. Both sides may submit evidence and appeal.'
+                            )
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="document-text-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Terms, Fees & Dispute Rules
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('verification', 'legal', 'compliance', 'earb', 'cbk') && (
+                        <TouchableOpacity
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() =>
+                            Alert.alert(
+                              'Compliance Notice',
+                              'Verification checks (phone, ID, caretaker permission, on-site visit) are shown separately and do not guarantee tenancy or estate-agency licensing. Trusted Fund is simulated in this prototype; live launch requires licensed payment-provider & EARB legal clearance.'
+                            )
+                          }
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="information-circle-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Verification & Legal Notice
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </>
+                )}
+
+                {/* 5. LOGIN & DANGER ZONE */}
+                <TouchableOpacity
+                  style={[styles.logoutBtn, { backgroundColor: palette.dangerSoft }]}
+                  onPress={() => {
+                    setShowSettingsSheet(false);
+                    logout();
+                  }}
+                >
+                  <Ionicons name="log-out-outline" size={18} color={palette.danger} />
+                  <Text style={[styles.logoutText, { color: palette.danger }]}>Log Out</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={{ alignItems: 'center', paddingVertical: 12 }}
+                  onPress={() =>
+                    Alert.alert(
+                      'Delete Account?',
+                      'In the live app, this will remove your profile and anonymize completed transaction records per law.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Keep Account', style: 'default' },
+                      ]
+                    )
+                  }
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: palette.textMuted }}>
+                    Deactivate or Delete Account
+                  </Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+
+        {/* Social-Grade Profile Header Card (X/FB Banner + IG Avatar + Bio + Stats + Actions) */}
+        <View
+          style={[
+            styles.profileHero,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          {/* Cover Banner (tappable to open Edit Profile) */}
+          <TouchableOpacity activeOpacity={0.9} onPress={openEditProfile}>
+            {bannerUri ? (
+              <View style={styles.coverBanner}>
+                <Image
+                  source={{ uri: bannerUri }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                />
+                <View style={styles.coverBadge}>
+                  <Ionicons name={meta.icon as keyof typeof Ionicons.glyphMap} size={12} color="#FFFFFF" />
+                  <Text style={styles.coverBadgeText}>{meta.short}</Text>
+                </View>
+              </View>
+            ) : (
+              <LinearGradient
+                colors={coverGradient}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.coverBanner}
+              >
+                <View style={styles.coverBadge}>
+                  <Ionicons name={meta.icon as keyof typeof Ionicons.glyphMap} size={12} color="#FFFFFF" />
+                  <Text style={styles.coverBadgeText}>{meta.short}</Text>
+                </View>
+              </LinearGradient>
+            )}
+          </TouchableOpacity>
+
+          <View style={styles.profileBody}>
+            {/* Overlapping Avatar + Quick Stats */}
+            <View style={styles.avatarStatsRow}>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={openEditProfile}
+                style={[
+                  styles.avatarLarge,
+                  { backgroundColor: palette.accentSoft, borderColor: palette.surface },
+                ]}
+              >
+                {avatarUri ? (
+                  <Image
+                    source={{ uri: avatarUri }}
+                    style={{ width: '100%', height: '100%', borderRadius: 34 }}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <Ionicons
+                    name={meta.icon as keyof typeof Ionicons.glyphMap}
+                    size={30}
+                    color={profileAccent}
+                  />
+                )}
+                <View style={[styles.onlineDot, { backgroundColor: palette.emerald, borderColor: palette.surface }]} />
+              </TouchableOpacity>
+
+              <View style={styles.inlineStats}>
+                {stats.map((st) => (
+                  <TouchableOpacity
+                    key={st.label}
+                    style={styles.inlineStatItem}
+                    onPress={() => setActiveTab(st.tab)}
+                  >
+                    <Text style={[styles.statNum, { color: palette.text }]}>{st.num}</Text>
+                    <Text style={[styles.statLabel, { color: palette.textSecondary }]}>
+                      {st.label}
                     </Text>
                   </TouchableOpacity>
-                </>
-              )}
-
-              <TouchableOpacity
-                style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                onPress={handlePublishListing}
-              >
-                <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-                  Publish Listing
-                </Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Add Product Modal */}
-      <Modal visible={showAddProduct} animationType="slide" transparent>
-        <View style={[styles.modalBackdrop, { backgroundColor: palette.overlay }]}>
-          <View style={[styles.modalSheet, { backgroundColor: palette.bg }]}>
-            <ScrollView>
-              <View style={styles.modalHeader}>
-                <Text style={[styles.modalTitle, { color: palette.text }]}>
-                  Add Product to Shop
-                </Text>
-                <TouchableOpacity onPress={() => setShowAddProduct(false)}>
-                  <Ionicons name="close-circle" size={28} color={palette.textMuted} />
-                </TouchableOpacity>
-              </View>
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Product Title</Text>
-              <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={prodTitle} onChangeText={setProdTitle} placeholder="e.g., LG 32-inch Smart TV" placeholderTextColor={palette.textMuted} />
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Price (KES)</Text>
-              <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={prodPrice} onChangeText={setProdPrice} keyboardType="number-pad" />
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Shop Neighborhood</Text>
-              <View style={styles.chipsWrap}>
-                {NAIROBI_AREAS.map((a) => (
-                  <TouchableOpacity
-                    key={a}
-                    style={[styles.chip, { backgroundColor: prodArea === a ? palette.accent : palette.surface, borderColor: palette.borderStrong }]}
-                    onPress={() => setProdArea(a)}
-                  >
-                    <Text style={[styles.chipText, { color: prodArea === a ? '#FFFFFF' : palette.textSecondary }]}>{a}</Text>
-                  </TouchableOpacity>
                 ))}
               </View>
-              <Text style={[styles.label, { color: palette.textSecondary }]}>Delivery</Text>
-              <View style={styles.chipsWrap}>
-                <TouchableOpacity
-                  style={[styles.chip, { backgroundColor: deliveryType === 'free' ? palette.emerald : palette.surface, borderColor: palette.borderStrong }]}
-                  onPress={() => setDeliveryType('free')}
-                >
-                  <Text style={[styles.chipText, { color: deliveryType === 'free' ? '#FFFFFF' : palette.textSecondary }]}>Free Delivery</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.chip, { backgroundColor: deliveryType === 'flat' ? palette.primary : palette.surface, borderColor: palette.borderStrong }]}
-                  onPress={() => setDeliveryType('flat')}
-                >
-                  <Text style={[styles.chipText, { color: deliveryType === 'flat' ? palette.primaryFg : palette.textSecondary }]}>Flat Fee</Text>
-                </TouchableOpacity>
+            </View>
+
+            {/* Name, Handle, Bio, Location & Joined */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
+              <Text style={[styles.name, { color: palette.text }]}>{userName}</Text>
+              <Ionicons name="checkmark-circle" size={16} color={profileAccent} />
+            </View>
+            <Text style={[styles.handleText, { color: palette.textMuted }]}>
+              {handleSlug} • {meta.label}
+            </Text>
+            <Text style={[styles.bioText, { color: palette.textSecondary }]}>{bio}</Text>
+
+            <View style={styles.metaLine}>
+              <View style={styles.metaItem}>
+                <Ionicons name="location-outline" size={13} color={palette.textMuted} />
+                <Text style={[styles.metaItemText, { color: palette.textMuted }]}>{homeArea}</Text>
               </View>
-              {deliveryType === 'flat' && (
-                <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={deliveryFee} onChangeText={setDeliveryFee} keyboardType="number-pad" placeholder="Delivery fee (KES)" placeholderTextColor={palette.textMuted} />
-              )}
+              <View style={styles.metaItem}>
+                <Ionicons name="calendar-outline" size={13} color={palette.textMuted} />
+                <Text style={[styles.metaItemText, { color: palette.textMuted }]}>Joined 2026</Text>
+              </View>
+            </View>
+
+            {/* Action Buttons Row (IG / FB / Snap parity) */}
+            <View style={styles.actionBtnRow}>
               <TouchableOpacity
-                style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                onPress={handlePublishProduct}
+                style={[styles.actionBtn, { backgroundColor: profileAccent }]}
+                onPress={openEditProfile}
               >
-                <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-                  Publish to Shop
-                </Text>
+                <Ionicons name="create-outline" size={15} color="#FFFFFF" />
+                <Text style={[styles.actionBtnText, { color: '#FFFFFF' }]}>Edit Profile</Text>
               </TouchableOpacity>
-            </ScrollView>
+              <TouchableOpacity
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: palette.bg, borderColor: palette.borderStrong, borderWidth: 1 },
+                ]}
+                onPress={handleShareProfile}
+              >
+                <Ionicons name="share-social-outline" size={15} color={palette.text} />
+                <Text style={[styles.actionBtnText, { color: palette.text }]}>Share</Text>
+              </TouchableOpacity>
+              {isCreator && (
+                <TouchableOpacity
+                  style={[
+                    styles.actionIconBtn,
+                    { backgroundColor: palette.primary },
+                  ]}
+                  onPress={() =>
+                    isMerchant ? setShowAddProduct(true) : setShowAddListing(true)
+                  }
+                >
+                  <Ionicons name="add" size={20} color={palette.primaryFg} />
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
         </View>
-      </Modal>
-    </ScrollView>
+
+        {/* Quick Role Preview Switcher */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ marginBottom: Spacing.md }}
+        >
+          {roles.map((r) => {
+            const active = role === r;
+            return (
+              <TouchableOpacity
+                key={r}
+                style={[
+                  styles.rolePill,
+                  {
+                    backgroundColor: active ? profileAccent : palette.surface,
+                    borderColor: active ? profileAccent : palette.borderStrong,
+                  },
+                ]}
+                onPress={() => setRole(r)}
+              >
+                <Text
+                  style={[
+                    styles.rolePillText,
+                    { color: active ? '#FFFFFF' : palette.textSecondary },
+                  ]}
+                >
+                  {ROLE_META[r].short}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Profile Content Tabs Bar (Instagram / X style) */}
+        <View
+          style={[
+            styles.tabsBar,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          {tabs.map((t) => {
+            const active = effectiveTab === t.key;
+            return (
+              <TouchableOpacity
+                key={t.key}
+                style={[
+                  styles.tabItem,
+                  active && { borderBottomColor: profileAccent, borderBottomWidth: 2.5 },
+                ]}
+                onPress={() => setActiveTab(t.key)}
+              >
+                <Ionicons
+                  name={t.icon}
+                  size={16}
+                  color={active ? profileAccent : palette.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    { color: active ? palette.text : palette.textSecondary },
+                  ]}
+                >
+                  {t.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* TAB CONTENT: POSTED (IG-style 2-column visual grid for Scouts/Hosts/Airbnb/Merchants) */}
+        {effectiveTab === 'posted' && (isScout || isHost || isAirbnb) && (
+          <View style={{ marginBottom: Spacing.md }}>
+            <TouchableOpacity
+              style={[styles.primaryBtn, { backgroundColor: palette.primary, marginBottom: Spacing.md }]}
+              onPress={() => setShowAddListing(true)}
+            >
+              <Ionicons name={isAirbnb ? 'bed-outline' : 'add-circle-outline'} size={18} color={palette.primaryFg} />
+              <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
+                {isAirbnb ? 'Add Airbnb Stay' : 'Add Plot / Apartment Listing'}
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.photoGrid}>
+              {listings.map((l) => {
+                const thumbUri = getPhotosForListing(l)[0];
+                return (
+                  <View
+                    key={`grid-${l.id}`}
+                    style={[
+                      styles.gridTile,
+                      { backgroundColor: palette.surface, borderColor: palette.border },
+                    ]}
+                  >
+                    <Image
+                      source={{ uri: thumbUri }}
+                      style={styles.gridImg}
+                      contentFit="cover"
+                    />
+                    <View style={styles.gridMeta}>
+                      <Text style={[styles.savedName, { color: palette.text }]} numberOfLines={1}>
+                        {l.buildingName}
+                      </Text>
+                      <Text style={[styles.savedMeta, { color: palette.textSecondary }]} numberOfLines={1}>
+                        {l.broadArea} •{' '}
+                        {l.kind === 'airbnb'
+                          ? `${formatKES(l.nightlyRate || 0)}/nt`
+                          : formatKES(l.units[0]?.monthlyRent || 0)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {effectiveTab === 'posted' && isMerchant && (
+          <View style={{ marginBottom: Spacing.md }}>
+            <TouchableOpacity
+              style={[styles.primaryBtn, { backgroundColor: palette.primary, marginBottom: Spacing.md }]}
+              onPress={() => setShowAddProduct(true)}
+            >
+              <Ionicons name="add-circle-outline" size={18} color={palette.primaryFg} />
+              <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
+                Add Product to Shop
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.photoGrid}>
+              {products.map((p) => {
+                const isImg = p.imageUrl.startsWith('http');
+                return (
+                  <View
+                    key={`mgrid-${p.id}`}
+                    style={[
+                      styles.gridTile,
+                      { backgroundColor: palette.surface, borderColor: palette.border },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.gridImg,
+                        {
+                          backgroundColor: isImg ? '#E2E8F0' : p.imageUrl,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        },
+                      ]}
+                    >
+                      {isImg ? (
+                        <Image
+                          source={{ uri: p.imageUrl }}
+                          style={{ width: '100%', height: '100%' }}
+                          contentFit="cover"
+                        />
+                      ) : (
+                        <Ionicons name="bag-handle-outline" size={28} color="#FFFFFF" />
+                      )}
+                    </View>
+                    <View style={styles.gridMeta}>
+                      <Text style={[styles.savedName, { color: palette.text }]} numberOfLines={1}>
+                        {p.title}
+                      </Text>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: profileAccent }}>
+                        {formatKES(p.price)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {/* TAB CONTENT: ACTIVITY (Scout Progress, Heartbeat, Bookings PINs, Orders Codes) */}
+        {effectiveTab === 'activity' && isCreator && (
+          <View>
+            {isScout && (
+              <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>
+                  Paid Community Progress
+                </Text>
+                <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                  {scoutListingsCount} / 100 verified listings to unlock your {homeArea} Community
+                </Text>
+                <View style={[styles.progressTrack, { backgroundColor: palette.surfaceMuted }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      { width: `${Math.min(100, scoutListingsCount)}%`, backgroundColor: profileAccent },
+                    ]}
+                  />
+                </View>
+              </View>
+            )}
+
+            {(isScout || isHost) && (
+              <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>
+                  Availability Heartbeat
+                </Text>
+                {listings.slice(0, 3).map((l) => (
+                  <View key={l.id} style={[styles.availRow, { borderTopColor: palette.border }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.availName, { color: palette.text }]}>{l.buildingName}</Text>
+                      <Text style={[styles.availMeta, { color: palette.textSecondary }]}>
+                        {l.broadArea} • Checked {l.lastHeartbeatDaysAgo}d ago
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[
+                        styles.availBtn,
+                        {
+                          backgroundColor:
+                            l.availability === 'available'
+                              ? palette.emeraldSoft
+                              : palette.dangerSoft,
+                        },
+                      ]}
+                      onPress={() => toggleAvailability(l.id)}
+                    >
+                      <Text
+                        style={[
+                          styles.availBtnText,
+                          {
+                            color:
+                              l.availability === 'available'
+                                ? palette.emeraldText
+                                : palette.danger,
+                          },
+                        ]}
+                      >
+                        {l.availability === 'available' ? 'Available' : 'Mark Available'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {bookings.length > 0 && (
+              <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>
+                  Home Bookings • Check-In PIN
+                </Text>
+                {bookings.map((b) => (
+                  <View key={b.id} style={[styles.escrowItem, { borderTopColor: palette.border }]}>
+                    <Text style={[styles.escrowItemTitle, { color: palette.text }]}>
+                      {b.buildingName} ({b.broadArea})
+                    </Text>
+                    <Text style={[styles.escrowItemMeta, { color: palette.textSecondary }]}>
+                      {formatKES(b.amountHeld)} • {b.status.toUpperCase()} • PIN:{' '}
+                      <Text style={{ fontWeight: '800', color: palette.accent }}>{b.checkInPin}</Text>
+                    </Text>
+                    {b.status === 'held' && (
+                      <View style={styles.verifyRow}>
+                        <TextInput
+                          style={[
+                            styles.pinInput,
+                            { backgroundColor: palette.bg, borderColor: palette.borderStrong, color: palette.text },
+                          ]}
+                          value={pinDrafts[b.id] || ''}
+                          onChangeText={(v) => setPinDrafts((p) => ({ ...p, [b.id]: v }))}
+                          placeholder="Enter Check-In PIN"
+                          placeholderTextColor={palette.textMuted}
+                          keyboardType="number-pad"
+                        />
+                        <TouchableOpacity
+                          style={[styles.verifyBtn, { backgroundColor: palette.emerald }]}
+                          onPress={() => {
+                            const res = releaseCheckInPin(b.id, pinDrafts[b.id] || '');
+                            Alert.alert(res.ok ? 'Released' : 'Check PIN', res.message);
+                          }}
+                        >
+                          <Text style={styles.verifyBtnText}>Release</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {orders.length > 0 && (
+              <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>
+                  Shop Orders • Delivery Code
+                </Text>
+                {orders.map((o) => (
+                  <View key={o.id} style={[styles.escrowItem, { borderTopColor: palette.border }]}>
+                    <Text style={[styles.escrowItemTitle, { color: palette.text }]}>
+                      {o.productTitle}
+                    </Text>
+                    <Text style={[styles.escrowItemMeta, { color: palette.textSecondary }]}>
+                      {formatKES(o.totalAmount)} • 50% Reserved: {formatKES(o.reservedAmount)} • Code:{' '}
+                      <Text style={{ fontWeight: '800', color: palette.emerald }}>{o.deliveryCode}</Text>
+                    </Text>
+                    {o.status === 'in_transit' && (
+                      <View style={styles.verifyRow}>
+                        <TextInput
+                          style={[
+                            styles.pinInput,
+                            { backgroundColor: palette.bg, borderColor: palette.borderStrong, color: palette.text },
+                          ]}
+                          value={pinDrafts[o.id] || ''}
+                          onChangeText={(v) => setPinDrafts((p) => ({ ...p, [o.id]: v }))}
+                          placeholder="Delivery Code"
+                          placeholderTextColor={palette.textMuted}
+                          keyboardType="number-pad"
+                        />
+                        <TouchableOpacity
+                          style={[styles.verifyBtn, { backgroundColor: palette.emerald }]}
+                          onPress={() => {
+                            const res = confirmDeliveryCode(o.id, pinDrafts[o.id] || '');
+                            Alert.alert(res.ok ? 'Delivered!' : 'Check Code', res.message);
+                          }}
+                        >
+                          <Text style={styles.verifyBtnText}>Confirm</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* TAB CONTENT: SAVED */}
+        {effectiveTab === 'saved' && (
+          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              Saved Homes ({savedListings.length})
+            </Text>
+            {savedListings.length === 0 ? (
+              <Text style={[styles.cardSub, { color: palette.textSecondary, marginBottom: 0 }]}>
+                Tap the bookmark icon on any listing in Home to save it here.
+              </Text>
+            ) : (
+              savedListings.map((l) => (
+                <View key={l.id} style={[styles.savedRow, { borderTopColor: palette.border }]}>
+                  <Image
+                    source={{ uri: getPhotosForListing(l)[0] }}
+                    style={styles.postedThumb}
+                    contentFit="cover"
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.savedName, { color: palette.text }]}>{l.buildingName}</Text>
+                    <Text style={[styles.savedMeta, { color: palette.textSecondary }]}>
+                      {l.broadArea} • {l.ownerName}
+                    </Text>
+                  </View>
+                  <Ionicons name="bookmark" size={16} color={profileAccent} />
+                </View>
+              ))
+            )}
+          </View>
+        )}
+
+        {/* TAB CONTENT: STARRED */}
+        {effectiveTab === 'starred' && (
+          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              Starred Listings ({starredListings.length})
+            </Text>
+            {starredListings.length === 0 ? (
+              <Text style={[styles.cardSub, { color: palette.textSecondary, marginBottom: 0 }]}>
+                Star listings you love to compare them later.
+              </Text>
+            ) : (
+              starredListings.map((l) => (
+                <View key={`star-${l.id}`} style={[styles.savedRow, { borderTopColor: palette.border }]}>
+                  <Image
+                    source={{ uri: getPhotosForListing(l)[0] }}
+                    style={styles.postedThumb}
+                    contentFit="cover"
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.savedName, { color: palette.text }]}>{l.buildingName}</Text>
+                    <Text style={[styles.savedMeta, { color: palette.textSecondary }]}>
+                      {l.broadArea} • {l.ownerName}
+                    </Text>
+                  </View>
+                  <Ionicons name="star" size={16} color={palette.accent} />
+                </View>
+              ))
+            )}
+          </View>
+        )}
+
+        {/* TAB CONTENT: FOLLOWING */}
+        {effectiveTab === 'following' && (
+          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              Following ({followingIds.length})
+            </Text>
+            {followingIds.length === 0 ? (
+              <Text style={[styles.cardSub, { color: palette.textSecondary, marginBottom: 0 }]}>
+                Follow Scouts, Landlords, and Merchants to see their fresh listings first.
+              </Text>
+            ) : (
+              followingIds.map((fid) => (
+                <View key={`fol-${fid}`} style={[styles.savedRow, { borderTopColor: palette.border }]}>
+                  <View style={[styles.smallAvatar, { backgroundColor: palette.accentSoft }]}>
+                    <Ionicons name="person" size={16} color={profileAccent} />
+                  </View>
+                  <Text style={[styles.savedName, { color: palette.text, flex: 1 }]}>{fid}</Text>
+                  <Badge label="Following" tone="muted" small />
+                </View>
+              ))
+            )}
+          </View>
+        )}
+
+        {/* TAB CONTENT: GROUPS */}
+        {effectiveTab === 'groups' && (
+          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              Communities & Groups ({joinedCommunityIds.length})
+            </Text>
+            {joinedCommunityIds.length === 0 ? (
+              <Text style={[styles.cardSub, { color: palette.textSecondary, marginBottom: 0 }]}>
+                Join local Scout communities from Home to get early room alerts.
+              </Text>
+            ) : (
+              joinedCommunityIds.map((cid) => (
+                <View key={`grp-${cid}`} style={[styles.savedRow, { borderTopColor: palette.border }]}>
+                  <View style={[styles.smallAvatar, { backgroundColor: palette.emeraldSoft }]}>
+                    <Ionicons name="compass" size={16} color={palette.emerald} />
+                  </View>
+                  <Text style={[styles.savedName, { color: palette.text, flex: 1 }]}>{cid}</Text>
+                  <Badge label="Member" tone="emerald" small />
+                </View>
+              ))
+            )}
+          </View>
+        )}
+
+        {/* Dedicated Full-Screen Edit Profile Modal */}
+        <Modal
+          visible={showEditProfileModal}
+          animationType="slide"
+          onRequestClose={() => setShowEditProfileModal(false)}
+        >
+          <View style={[styles.container, { backgroundColor: palette.bg }]}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: Spacing.lg,
+                paddingTop: 52,
+                paddingBottom: 14,
+                borderBottomWidth: 1,
+                borderBottomColor: palette.border,
+                backgroundColor: palette.surface,
+              }}
+            >
+              <TouchableOpacity onPress={() => setShowEditProfileModal(false)}>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textSecondary }}>
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+              <Text style={{ fontSize: 16, fontWeight: '900', color: palette.text }}>
+                Edit Profile
+              </Text>
+              <TouchableOpacity onPress={handleSaveProfile}>
+                <Text style={{ fontSize: 15, fontWeight: '900', color: profileAccent }}>
+                  Save
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              contentContainerStyle={{ paddingBottom: 48 }}
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Banner Editor */}
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => pickProfileImage('banner')}
+                style={{ height: 140, justifyContent: 'center', alignItems: 'center' }}
+              >
+                {bannerDraft ? (
+                  <Image
+                    source={{ uri: bannerDraft }}
+                    style={StyleSheet.absoluteFill}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <LinearGradient
+                    colors={
+                      (BANNER_PRESETS.find((p) => p.id === bannerPresetDraft) || BANNER_PRESETS[0])
+                        .colors
+                    }
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                )}
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    backgroundColor: 'rgba(15,23,42,0.58)',
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: Radii.pill,
+                  }}
+                >
+                  <Ionicons name="camera-outline" size={16} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
+                    {bannerDraft ? 'Change Banner Photo' : 'Add Banner Photo'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              <View style={{ paddingHorizontal: Spacing.lg }}>
+                {/* Avatar Editor overlapping banner */}
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'flex-end',
+                    justifyContent: 'space-between',
+                    marginTop: -40,
+                    marginBottom: Spacing.md,
+                  }}
+                >
+                  <TouchableOpacity
+                    activeOpacity={0.9}
+                    onPress={() => pickProfileImage('avatar')}
+                    style={{
+                      width: 86,
+                      height: 86,
+                      borderRadius: 43,
+                      borderWidth: 4,
+                      borderColor: palette.bg,
+                      backgroundColor: palette.accentSoft,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {avatarDraft ? (
+                      <Image
+                        source={{ uri: avatarDraft }}
+                        style={{ width: '100%', height: '100%' }}
+                        contentFit="cover"
+                      />
+                    ) : (
+                      <Ionicons
+                        name={meta.icon as keyof typeof Ionicons.glyphMap}
+                        size={36}
+                        color={profileAccent}
+                      />
+                    )}
+                    <View
+                      style={{
+                        position: 'absolute',
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        backgroundColor: 'rgba(15,23,42,0.58)',
+                        paddingVertical: 3,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Ionicons name="camera" size={13} color="#FFFFFF" />
+                    </View>
+                  </TouchableOpacity>
+
+                  <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 6 }}>
+                    {avatarDraft && (
+                      <TouchableOpacity onPress={() => setAvatarDraft(null)}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: palette.danger }}>
+                          Remove Photo
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    {bannerDraft && (
+                      <TouchableOpacity onPress={() => setBannerDraft(null)}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: palette.danger }}>
+                          Remove Banner
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+
+                {/* Banner Color Presets */}
+                <Text style={[styles.label, { color: palette.textSecondary }]}>
+                  Banner Theme Preset
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 10, marginBottom: Spacing.md }}>
+                  {BANNER_PRESETS.map((preset) => {
+                    const selected = !bannerDraft && bannerPresetDraft === preset.id;
+                    return (
+                      <TouchableOpacity
+                        key={preset.id}
+                        onPress={() => {
+                          setBannerDraft(null);
+                          setBannerPresetDraft(preset.id);
+                        }}
+                        style={{
+                          width: 40,
+                          height: 28,
+                          borderRadius: 8,
+                          overflow: 'hidden',
+                          borderWidth: selected ? 2.5 : 1,
+                          borderColor: selected ? palette.text : palette.border,
+                        }}
+                      >
+                        <LinearGradient
+                          colors={preset.colors}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 1, y: 1 }}
+                          style={StyleSheet.absoluteFill}
+                        />
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Display Name</Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text },
+                  ]}
+                  value={nameDraft}
+                  onChangeText={setNameDraft}
+                  placeholder="Your full name"
+                  placeholderTextColor={palette.textMuted}
+                />
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Username</Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text },
+                  ]}
+                  value={usernameDraft}
+                  onChangeText={setUsernameDraft}
+                  autoCapitalize="none"
+                  placeholder="username"
+                  placeholderTextColor={palette.textMuted}
+                />
+
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.label, { color: palette.textSecondary }]}>Bio</Text>
+                  <Text style={{ fontSize: 11, color: palette.textMuted }}>
+                    {bioDraft.length}/100
+                  </Text>
+                </View>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: palette.surface,
+                      borderColor: palette.borderStrong,
+                      color: palette.text,
+                      minHeight: 72,
+                      textAlignVertical: 'top',
+                    },
+                  ]}
+                  value={bioDraft}
+                  onChangeText={setBioDraft}
+                  placeholder="Tell people what you're looking for or offering..."
+                  placeholderTextColor={palette.textMuted}
+                  multiline
+                  maxLength={100}
+                />
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Phone Number</Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text },
+                  ]}
+                  value={phoneDraft}
+                  onChangeText={setPhoneDraft}
+                  keyboardType="phone-pad"
+                  placeholder="+2547..."
+                  placeholderTextColor={palette.textMuted}
+                />
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Home Area</Text>
+                <View style={styles.chipsWrap}>
+                  {NAIROBI_AREAS.map((a) => (
+                    <TouchableOpacity
+                      key={`edit-area-${a}`}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: areaDraft === a ? profileAccent : palette.surface,
+                          borderColor: areaDraft === a ? profileAccent : palette.borderStrong,
+                        },
+                      ]}
+                      onPress={() => setAreaDraft(a)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: areaDraft === a ? '#FFFFFF' : palette.textSecondary },
+                        ]}
+                      >
+                        {a}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            </ScrollView>
+          </View>
+        </Modal>
+
+        {/* Add Listing Modal */}
+        <Modal visible={showAddListing} animationType="slide" transparent>
+          <View style={[styles.modalBackdrop, { backgroundColor: palette.overlay }]}>
+            <View style={[styles.modalSheet, { backgroundColor: palette.bg }]}>
+              <ScrollView>
+                <View style={styles.modalHeader}>
+                  <Text style={[styles.modalTitle, { color: palette.text }]}>
+                    {isAirbnb ? 'Add Airbnb Stay' : 'Add Plot / Apartment'}
+                  </Text>
+                  <TouchableOpacity onPress={() => setShowAddListing(false)}>
+                    <Ionicons name="close-circle" size={28} color={palette.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Building / Plot Name</Text>
+                <TextInput
+                  style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]}
+                  value={buildingName}
+                  onChangeText={setBuildingName}
+                  placeholder="e.g., Upendo Court"
+                  placeholderTextColor={palette.textMuted}
+                />
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Plot / Building Number</Text>
+                <TextInput
+                  style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]}
+                  value={plotNumber}
+                  onChangeText={setPlotNumber}
+                  placeholder="e.g., G44-305"
+                  placeholderTextColor={palette.textMuted}
+                />
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Broad Area</Text>
+                <View style={styles.chipsWrap}>
+                  {NAIROBI_AREAS.map((a) => (
+                    <TouchableOpacity
+                      key={a}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: broadArea === a ? palette.primary : palette.surface,
+                          borderColor: broadArea === a ? palette.primary : palette.borderStrong,
+                        },
+                      ]}
+                      onPress={() => setBroadArea(a)}
+                    >
+                      <Text style={[styles.chipText, { color: broadArea === a ? palette.primaryFg : palette.textSecondary }]}>{a}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Nearby Landmark</Text>
+                <TextInput
+                  style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]}
+                  value={landmarkName}
+                  onChangeText={setLandmarkName}
+                />
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Unit Types (Multi-select)</Text>
+                <View style={styles.chipsWrap}>
+                  {UNIT_TYPES.map((u) => {
+                    const active = selectedUnits.includes(u);
+                    return (
+                      <TouchableOpacity
+                        key={u}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? palette.primary : palette.surface,
+                            borderColor: active ? palette.primary : palette.borderStrong,
+                          },
+                        ]}
+                        onPress={() =>
+                          setSelectedUnits((prev) =>
+                            prev.includes(u) ? prev.filter((x) => x !== u) : [...prev, u]
+                          )
+                        }
+                      >
+                        <Text style={[styles.chipText, { color: active ? palette.primaryFg : palette.textSecondary }]}>{u}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Amenities</Text>
+                <View style={styles.chipsWrap}>
+                  {AMENITIES_LIST.map((am) => {
+                    const active = selectedAmenities.includes(am);
+                    return (
+                      <TouchableOpacity
+                        key={am}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? palette.accent : palette.surface,
+                            borderColor: active ? palette.accent : palette.borderStrong,
+                          },
+                        ]}
+                        onPress={() =>
+                          setSelectedAmenities((prev) =>
+                            prev.includes(am) ? prev.filter((x) => x !== am) : [...prev, am]
+                          )
+                        }
+                      >
+                        <Text style={[styles.chipText, { color: active ? '#FFFFFF' : palette.textSecondary }]}>{am}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {isAirbnb ? (
+                  <>
+                    <Text style={[styles.label, { color: palette.textSecondary }]}>Nightly Rate (KES)</Text>
+                    <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={nightlyRate} onChangeText={setNightlyRate} keyboardType="number-pad" />
+                  </>
+                ) : (
+                  <>
+                    <Text style={[styles.label, { color: palette.textSecondary }]}>Monthly Rent (KES)</Text>
+                    <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={rentInput} onChangeText={setRentInput} keyboardType="number-pad" />
+                    <Text style={[styles.label, { color: palette.textSecondary }]}>
+                      Location Unlock Fee {isScout ? '(Capped KES 100–200)' : '(0 = Free GPS Pin)'}
+                    </Text>
+                    <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={unlockFee} onChangeText={setUnlockFee} keyboardType="number-pad" />
+                  </>
+                )}
+
+                {isScout && (
+                  <>
+                    <Text style={[styles.label, { color: palette.textSecondary }]}>Rent Visibility Mode</Text>
+                    <View style={styles.chipsWrap}>
+                      <TouchableOpacity
+                        style={[styles.chip, { backgroundColor: rentVisibility === 'location_only' ? palette.primary : palette.surface, borderColor: palette.borderStrong }]}
+                        onPress={() => setRentVisibility('location_only')}
+                      >
+                        <Text style={[styles.chipText, { color: rentVisibility === 'location_only' ? palette.primaryFg : palette.textSecondary }]}>Show Rent Freely</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.chip, { backgroundColor: rentVisibility === 'location_and_rent' ? palette.primary : palette.surface, borderColor: palette.borderStrong }]}
+                        onPress={() => setRentVisibility('location_and_rent')}
+                      >
+                        <Text style={[styles.chipText, { color: rentVisibility === 'location_and_rent' ? palette.primaryFg : palette.textSecondary }]}>Hide Rent inside Unlock</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <Text style={[styles.label, { color: palette.textSecondary }]}>Booked Viewing Fee (KES)</Text>
+                    <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={viewingFee} onChangeText={setViewingFee} keyboardType="number-pad" />
+
+                    <Text style={[styles.label, { color: palette.textSecondary }]}>
+                      Private Caretaker Phone (Internal Only)
+                    </Text>
+                    <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={caretakerPhone} onChangeText={setCaretakerPhone} keyboardType="phone-pad" placeholder="+2547..." placeholderTextColor={palette.textMuted} />
+
+                    <TouchableOpacity
+                      style={styles.checkRow}
+                      onPress={() => setPermissionChecked((v) => !v)}
+                    >
+                      <Ionicons
+                        name={permissionChecked ? 'checkbox' : 'square-outline'}
+                        size={22}
+                        color={permissionChecked ? palette.emerald : palette.textSecondary}
+                      />
+                      <Text style={[styles.checkText, { color: palette.textSecondary }]}>
+                        Permission Attestation: I confirm I received permission from the Host/Caretaker to film and list this property.
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+                  onPress={handlePublishListing}
+                >
+                  <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
+                    Publish Listing
+                  </Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+
+        {/* Add Product Modal */}
+        <Modal visible={showAddProduct} animationType="slide" transparent>
+          <View style={[styles.modalBackdrop, { backgroundColor: palette.overlay }]}>
+            <View style={[styles.modalSheet, { backgroundColor: palette.bg }]}>
+              <ScrollView>
+                <View style={styles.modalHeader}>
+                  <Text style={[styles.modalTitle, { color: palette.text }]}>
+                    Add Product to Shop
+                  </Text>
+                  <TouchableOpacity onPress={() => setShowAddProduct(false)}>
+                    <Ionicons name="close-circle" size={28} color={palette.textMuted} />
+                  </TouchableOpacity>
+                </View>
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Product Title</Text>
+                <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={prodTitle} onChangeText={setProdTitle} placeholder="e.g., LG 32-inch Smart TV" placeholderTextColor={palette.textMuted} />
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Price (KES)</Text>
+                <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={prodPrice} onChangeText={setProdPrice} keyboardType="number-pad" />
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Shop Neighborhood</Text>
+                <View style={styles.chipsWrap}>
+                  {NAIROBI_AREAS.map((a) => (
+                    <TouchableOpacity
+                      key={a}
+                      style={[styles.chip, { backgroundColor: prodArea === a ? palette.accent : palette.surface, borderColor: palette.borderStrong }]}
+                      onPress={() => setProdArea(a)}
+                    >
+                      <Text style={[styles.chipText, { color: prodArea === a ? '#FFFFFF' : palette.textSecondary }]}>{a}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={[styles.label, { color: palette.textSecondary }]}>Delivery</Text>
+                <View style={styles.chipsWrap}>
+                  <TouchableOpacity
+                    style={[styles.chip, { backgroundColor: deliveryType === 'free' ? palette.emerald : palette.surface, borderColor: palette.borderStrong }]}
+                    onPress={() => setDeliveryType('free')}
+                  >
+                    <Text style={[styles.chipText, { color: deliveryType === 'free' ? '#FFFFFF' : palette.textSecondary }]}>Free Delivery</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.chip, { backgroundColor: deliveryType === 'flat' ? palette.primary : palette.surface, borderColor: palette.borderStrong }]}
+                    onPress={() => setDeliveryType('flat')}
+                  >
+                    <Text style={[styles.chipText, { color: deliveryType === 'flat' ? palette.primaryFg : palette.textSecondary }]}>Flat Fee</Text>
+                  </TouchableOpacity>
+                </View>
+                {deliveryType === 'flat' && (
+                  <TextInput style={[styles.input, { backgroundColor: palette.surface, borderColor: palette.borderStrong, color: palette.text }]} value={deliveryFee} onChangeText={setDeliveryFee} keyboardType="number-pad" placeholder="Delivery fee (KES)" placeholderTextColor={palette.textMuted} />
+                )}
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+                  onPress={handlePublishProduct}
+                >
+                  <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
+                    Publish to Shop
+                  </Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      </ScrollView>
+    </LinearGradient>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scrollPad: { padding: Spacing.lg, paddingBottom: 110 },
-  heroCard: {
+  profileHero: {
     borderRadius: Radii.xl,
-    padding: Spacing.lg,
     borderWidth: 1,
+    overflow: 'hidden',
     marginBottom: Spacing.md,
   },
-  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: Spacing.md },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
+  coverBanner: {
+    height: 76,
+    padding: 12,
+    alignItems: 'flex-end',
+    justifyContent: 'flex-start',
+  },
+  coverBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(15,23,42,0.42)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radii.pill,
+  },
+  coverBadgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  profileBody: { paddingHorizontal: Spacing.lg, paddingBottom: Spacing.lg },
+  avatarStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    marginTop: -30,
+    gap: 12,
+  },
+  avatarLarge: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 3.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { fontSize: 19, fontWeight: '900' },
-  roleLabel: { fontSize: 12, fontWeight: '700' },
-  walletStrip: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderRadius: Radii.md,
-    borderWidth: 1,
-    padding: Spacing.md,
+  onlineDot: {
+    position: 'absolute',
+    right: 1,
+    bottom: 1,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    borderWidth: 2,
   },
-  walletLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  walletAmount: { fontSize: 20, fontWeight: '900', marginTop: 2 },
-  statsRow: { flexDirection: 'row', gap: 8, marginBottom: Spacing.lg },
-  statBox: {
+  inlineStats: {
     flex: 1,
-    borderRadius: Radii.md,
-    paddingVertical: Spacing.md,
-    alignItems: 'center',
-    borderWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingBottom: 6,
   },
-  statNum: { fontSize: 18, fontWeight: '900' },
-  statLabel: { fontSize: 11, fontWeight: '600' },
-  sectionTitle: { fontSize: 12, fontWeight: '800', marginBottom: 8 },
+  inlineStatItem: { alignItems: 'center' },
+  statNum: { fontSize: 16, fontWeight: '900' },
+  statLabel: { fontSize: 10.5, fontWeight: '600' },
+  name: { fontSize: 19, fontWeight: '900' },
+  handleText: { fontSize: 12, fontWeight: '600', marginTop: 1 },
+  bioText: { fontSize: 13, lineHeight: 18, marginTop: 6 },
+  metaLine: { flexDirection: 'row', gap: 14, marginTop: 8, marginBottom: 12 },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  metaItemText: { fontSize: 11.5, fontWeight: '600' },
+  actionBtnRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  actionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: Radii.pill,
+  },
+  actionBtnText: { fontSize: 13, fontWeight: '800' },
+  actionIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   rolePill: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
+    paddingVertical: 7,
+    paddingHorizontal: 13,
     borderRadius: Radii.pill,
     borderWidth: 1,
     marginRight: 8,
   },
-  rolePillText: { fontSize: 12, fontWeight: '700' },
+  rolePillText: { fontSize: 11.5, fontWeight: '700' },
+  tabsBar: {
+    flexDirection: 'row',
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    marginBottom: Spacing.md,
+    overflow: 'hidden',
+  },
+  tabItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 11,
+  },
+  tabLabel: { fontSize: 12, fontWeight: '800' },
+  photoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  gridTile: {
+    width: '48.3%',
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  gridImg: { width: '100%', height: 112 },
+  gridMeta: { padding: 9, gap: 2 },
+  walletLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  walletAmount: { fontSize: 20, fontWeight: '900', marginTop: 2 },
   card: {
     borderRadius: Radii.xl,
     padding: Spacing.lg,
@@ -1129,7 +2232,7 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
     overflow: 'hidden',
-    marginBottom: Spacing.md,
+    marginBottom: Spacing.sm,
   },
   progressFill: { height: '100%' },
   primaryBtn: {
@@ -1157,6 +2260,13 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingVertical: 10,
     borderTopWidth: 1,
+  },
+  smallAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   savedName: { fontSize: 13, fontWeight: '800' },
   savedMeta: { fontSize: 11 },
@@ -1188,11 +2298,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 13,
+    paddingVertical: 12,
     borderTopWidth: 1,
   },
-  settingLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  settingTitle: { fontSize: 14, fontWeight: '700' },
+  settingLeft: { flexDirection: 'row', alignItems: 'center', gap: 11, flex: 1, paddingRight: 8 },
+  settingTitle: { fontSize: 13.5, fontWeight: '700' },
   settingSub: { fontSize: 11 },
   logoutBtn: {
     flexDirection: 'row',
@@ -1201,7 +2311,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 13,
     borderRadius: Radii.pill,
-    marginTop: Spacing.md,
+    marginTop: Spacing.sm,
   },
   logoutText: { fontSize: 14, fontWeight: '800' },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end' },
@@ -1237,4 +2347,53 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 12, fontWeight: '700' },
   checkRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', marginVertical: Spacing.sm },
   checkText: { flex: 1, fontSize: 12, lineHeight: 17 },
+  drawerBackdrop: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  drawerPanel: {
+    width: '88%',
+    height: '100%',
+    borderLeftWidth: 1,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: 52,
+  },
+  drawerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: Spacing.sm,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: Radii.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: Spacing.md,
+  },
+  searchInput: { flex: 1, fontSize: 13, paddingVertical: 0 },
+  drawerWalletCard: {
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    padding: Spacing.md,
+    marginBottom: Spacing.md,
+  },
+  drawerSection: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 1,
+    marginBottom: 6,
+    marginTop: 4,
+    paddingHorizontal: 4,
+  },
+  postedThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: Radii.sm,
+    overflow: 'hidden',
+  },
 });

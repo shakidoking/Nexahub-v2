@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   Dimensions,
   Modal,
   ScrollView,
@@ -11,14 +12,22 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Badge } from '../components/Badge';
 import { AppHeader } from '../components/AppHeader';
+import { AutoImageCarousel, getPhotosForListing } from '../components/AutoImageCarousel';
+import { NAIROBI_AREAS, UNIT_TYPES } from '../data/mockData';
+import { mockAdapter } from '../services/mockAdapter';
+import { ListingDetailScreen } from './ListingDetailScreen';
 import { useNexa } from '../store/NexaStore';
 import { formatKES, Radii, Spacing } from '../theme';
-import { HomeListing, HomeTopTab, LandmarkCategory } from '../types';
+import { BroadArea, HomeListing, HomeTopTab, LandmarkCategory, UnitType } from '../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SLIDE_WIDTH = SCREEN_WIDTH - Spacing.lg * 2 - 2;
+const COMM_GRID_GAP = 10;
+const COMM_CARD_WIDTH = (SCREEN_WIDTH - Spacing.lg * 2 - COMM_GRID_GAP) / 2;
 
 const TOP_TABS: { key: HomeTopTab; label: string }[] = [
   { key: 'for_you', label: 'For You' },
@@ -32,34 +41,9 @@ const LANDMARK_FILTERS: ('All' | LandmarkCategory)[] = [
   'School',
   'Hospital',
   'Stage',
+  'Bank',
+  'Supermarket',
   'Shopping',
-];
-
-const buildSlides = (item: HomeListing) => [
-  {
-    key: 'video',
-    label: `Walkthrough Video • ${item.buildingName}`,
-    sub: 'Tap to preview reel',
-    bg: item.imageUrl,
-    icon: 'play-circle' as const,
-    isVideo: true,
-  },
-  {
-    key: 'living',
-    label: 'Living Area & Natural Light',
-    sub: item.broadArea,
-    bg: '#1E293B',
-    icon: 'home-outline' as const,
-    isVideo: false,
-  },
-  {
-    key: 'kitchen',
-    label: 'Kitchen & Finishes',
-    sub: item.amenities.slice(0, 2).join(' • '),
-    bg: '#273449',
-    icon: 'grid-outline' as const,
-    isVideo: false,
-  },
 ];
 
 export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> = ({
@@ -83,17 +67,56 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     createBooking,
     joinCommunity,
     openOrFindThread,
+    dataSaver,
+    requireAuth,
+    isGuest,
+    userPrefs,
   } = useNexa();
 
   const [topTab, setTopTab] = useState<HomeTopTab>('for_you');
   const [searchQuery, setSearchQuery] = useState('');
   const [landmarkFilter, setLandmarkFilter] = useState<'All' | LandmarkCategory>('All');
+  const [areaFilter, setAreaFilter] = useState<'All' | BroadArea>('All');
+  const [unitFilter, setUnitFilter] = useState<'All' | UnitType>('All');
+  const [maxRentFilter, setMaxRentFilter] = useState<number | null>(null);
+  const [freshOnly, setFreshOnly] = useState(false);
+  const [visitedOnly, setVisitedOnly] = useState(false);
+  const [showFilterModal, setShowFilterModal] = useState(false);
   const [selectedListing, setSelectedListing] = useState<HomeListing | null>(null);
-  const [bookingDate, setBookingDate] = useState('Sat, Dec 20 • 11:00 AM');
-  const [activeSlides, setActiveSlides] = useState<Record<string, number>>({});
+  const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const collapseRange = 90;
+  const filterHeight = scrollY.interpolate({
+    inputRange: [0, collapseRange],
+    outputRange: [92, 0],
+    extrapolate: 'clamp',
+  });
+  const filterOpacity = scrollY.interpolate({
+    inputRange: [0, collapseRange * 0.7],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+
+  const activeFilterCount =
+    (areaFilter !== 'All' ? 1 : 0) +
+    (unitFilter !== 'All' ? 1 : 0) +
+    (maxRentFilter !== null ? 1 : 0) +
+    (freshOnly ? 1 : 0) +
+    (visitedOnly ? 1 : 0);
+
+  const resetRenterFilters = () => {
+    setAreaFilter('All');
+    setUnitFilter('All');
+    setMaxRentFilter(null);
+    setFreshOnly(false);
+    setVisitedOnly(false);
+    setLandmarkFilter('All');
+  };
+
+  const activeCommunity = communities.find((c) => c.id === activeCommunityId) || null;
 
   const visibleListings = useMemo(() => {
-    let base = listings.filter((l) => l.availability !== 'paused');
+    let base = listings;
     if (topTab === 'airbnbs') base = base.filter((l) => l.kind === 'airbnb');
     else if (topTab === 'following')
       base = base.filter((l) => followingIds.includes(l.ownerId));
@@ -103,52 +126,40 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
         l.landmarks.some((lm) => lm.category === landmarkFilter)
       );
     }
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      base = base.filter(
-        (l) =>
-          l.broadArea.toLowerCase().includes(q) ||
-          l.buildingName.toLowerCase().includes(q) ||
-          l.landmarks.some((lm) => lm.name.toLowerCase().includes(q)) ||
-          l.units.some((u) => u.type.toLowerCase().includes(q))
-      );
-    }
-    return base;
-  }, [listings, topTab, followingIds, landmarkFilter, searchQuery]);
 
-  const handleUnlock = (item: HomeListing) => {
-    const res = unlockLocation(item.id);
-    Alert.alert(res.ok ? 'Location Unlocked' : 'Notice', res.message);
-  };
-
-  const handleBook = (item: HomeListing) => {
-    const res = createBooking(item.id, bookingDate);
-    if (!res.ok) {
-      Alert.alert('Booking Failed', res.message);
-      return;
-    }
-    Alert.alert(
-      item.kind === 'airbnb' ? 'Airbnb Reserved' : 'Viewing Booked',
-      `100% held in Trusted Fund.\n\nYour Check-In PIN: ${res.booking?.checkInPin}\n\nShare ONLY when you meet ${item.ownerName} in person.`
+    return mockAdapter.search.filterAndRank(
+      base,
+      {
+        query: searchQuery,
+        area: areaFilter,
+        unitType: unitFilter,
+        maxRent: maxRentFilter,
+        freshOnly,
+        verifiedVisitOnly: visitedOnly,
+      },
+      isGuest ? null : userPrefs
     );
-  };
+  }, [
+    listings,
+    topTab,
+    followingIds,
+    landmarkFilter,
+    areaFilter,
+    unitFilter,
+    maxRentFilter,
+    freshOnly,
+    visitedOnly,
+    searchQuery,
+    isGuest,
+    userPrefs,
+  ]);
 
   const handleFlag = (item: HomeListing) => {
-    const res = flagListing(item.id);
-    if (res.paused) {
-      Alert.alert(
-        'Listing Paused',
-        res.refunded > 0
-          ? `2 flags reached. Listing paused and ${formatKES(res.refunded)} (50%) refunded.`
-          : '2 flags reached. Listing paused for review.'
-      );
-      setSelectedListing(null);
-    } else {
-      Alert.alert(
-        'Report Recorded',
-        'Flagged (1/2). A second flag pauses this listing and refunds 50%.'
-      );
-    }
+    flagListing(item.id);
+    Alert.alert(
+      'Report Under Review',
+      'Your report is queued for staged review. Both sides can submit evidence and appeal before any refund or account action.'
+    );
   };
 
   const handleChat = (item: HomeListing) => {
@@ -167,8 +178,16 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     onOpenThread(id);
   };
 
+  const isDark = palette.mode === 'dark';
+  const bgGradient: readonly [string, string, string] = [palette.bg, palette.bg, palette.bg];
+
   return (
-    <View style={[styles.container, { backgroundColor: palette.bg }]}>
+    <LinearGradient
+      colors={bgGradient}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.container}
+    >
       {/* Floating iPhone-Style Header with Nexa Hub logo floating top-right */}
       <View style={styles.floatingHeaderWrap}>
         <AppHeader title="Discover Homes" eyebrow="NAIROBI METROPOLITAN" />
@@ -205,26 +224,66 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
         </View>
 
         {topTab !== 'community' && (
-          <>
-            <View
-              style={[
-                styles.searchBar,
-                { backgroundColor: palette.surface, borderColor: palette.border },
-              ]}
-            >
-              <Ionicons name="search" size={16} color={palette.textMuted} />
-              <TextInput
-                style={[styles.searchInput, { color: palette.text }]}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search Githurai 44, Michuki School, Bedsitter..."
-                placeholderTextColor={palette.textMuted}
-              />
-              {searchQuery.length > 0 && (
-                <TouchableOpacity onPress={() => setSearchQuery('')}>
-                  <Ionicons name="close-circle" size={16} color={palette.textMuted} />
-                </TouchableOpacity>
-              )}
+          <Animated.View
+            style={{
+              height: filterHeight,
+              opacity: filterOpacity,
+              overflow: 'hidden',
+              gap: 10,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View
+                style={[
+                  styles.searchBar,
+                  { flex: 1, backgroundColor: palette.surface, borderColor: palette.border },
+                ]}
+              >
+                <Ionicons name="search" size={16} color={palette.textMuted} />
+                <TextInput
+                  style={[styles.searchInput, { color: palette.text }]}
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  placeholder="Search Githurai 44, Michuki, Bedsitter..."
+                  placeholderTextColor={palette.textMuted}
+                />
+                {searchQuery.length > 0 && (
+                  <TouchableOpacity onPress={() => setSearchQuery('')}>
+                    <Ionicons name="close-circle" size={16} color={palette.textMuted} />
+                  </TouchableOpacity>
+                )}
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowFilterModal(true)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  paddingHorizontal: 12,
+                  height: 42,
+                  borderRadius: Radii.pill,
+                  backgroundColor: activeFilterCount > 0 ? palette.primary : palette.surface,
+                  borderWidth: 1,
+                  borderColor: activeFilterCount > 0 ? palette.primary : palette.border,
+                }}
+              >
+                <Ionicons
+                  name="options-outline"
+                  size={16}
+                  color={activeFilterCount > 0 ? palette.primaryFg : palette.text}
+                />
+                {activeFilterCount > 0 && (
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: palette.primaryFg,
+                    }}
+                  >
+                    {activeFilterCount}
+                  </Text>
+                )}
+              </TouchableOpacity>
             </View>
 
             <ScrollView
@@ -258,74 +317,268 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                 );
               })}
             </ScrollView>
-          </>
+          </Animated.View>
         )}
       </View>
 
       {/* Content */}
       {topTab === 'community' ? (
         <ScrollView contentContainerStyle={styles.communityScroll}>
-          <Text style={[styles.commHeading, { color: palette.text }]}>
-            Paid Scout Communities
-          </Text>
-          <Text style={[styles.commSub, { color: palette.textSecondary }]}>
-            Scouts reaching 100 listings can open an area community. One monthly pass unlocks all locations inside that area.
-          </Text>
+          {activeCommunity ? (
+            <>
+              <TouchableOpacity
+                style={styles.commBackBtn}
+                onPress={() => setActiveCommunityId(null)}
+              >
+                <Ionicons name="chevron-back" size={18} color={palette.text} />
+                <Text style={[styles.commBackText, { color: palette.text }]}>
+                  All Communities
+                </Text>
+              </TouchableOpacity>
 
-          {communities.map((c) => {
-            const joined = joinedCommunityIds.includes(c.id);
-            return (
               <View
-                key={c.id}
                 style={[
-                  styles.commCard,
-                  { backgroundColor: palette.surface, borderColor: palette.border },
+                  styles.commBanner,
+                  { backgroundColor: palette.surface, borderColor: '#05966955' },
                 ]}
               >
                 <View style={styles.commTop}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.commName, { color: palette.text }]}>
-                      {c.name}
+                    <Text style={[styles.commName, { color: palette.text, fontSize: 19 }]}>
+                      {activeCommunity.name}
                     </Text>
-                    <Text style={[styles.commMeta, { color: palette.textMuted }]}>
-                      Led by {c.scoutName} • {c.listingsCount} listings • {c.members} members
+                    <Text style={[styles.commMeta, { color: palette.textSecondary }]}>
+                      Led by {activeCommunity.scoutName} • {activeCommunity.broadArea}
                     </Text>
                   </View>
-                  <Badge label={`${formatKES(c.monthlyFee)}/mo`} tone="amber" icon="star" />
+                  <Badge label="FREE ACCESS" tone="emerald" icon="lock-open" small />
                 </View>
-                <Text style={[styles.commPerk, { color: palette.textSecondary }]}>
-                  {c.perkSummary}
-                </Text>
-                <TouchableOpacity
-                  style={[
-                    styles.commBtn,
-                    { backgroundColor: joined ? palette.emeraldSoft : palette.primary },
-                  ]}
-                  onPress={() => {
-                    const res = joinCommunity(c.id);
-                    Alert.alert(res.ok ? 'Community Access' : 'Notice', res.message);
-                  }}
-                >
-                  <Ionicons
-                    name={joined ? 'checkmark-circle' : 'lock-open-outline'}
-                    size={16}
-                    color={joined ? palette.emeraldText : palette.primaryFg}
-                  />
-                  <Text
+
+                <View style={styles.commStatsRow}>
+                  <View
                     style={[
-                      styles.commBtnText,
-                      { color: joined ? palette.emeraldText : palette.primaryFg },
+                      styles.commStatPill,
+                      { backgroundColor: isDark ? '#063729' : '#ECFDF5' },
                     ]}
                   >
-                    {joined ? 'Joined • Locations Unlocked' : 'Join Community'}
-                  </Text>
-                </TouchableOpacity>
+                    <Ionicons name="people" size={14} color="#059669" />
+                    <Text style={[styles.commStatText, { color: '#059669' }]}>
+                      {activeCommunity.members} members
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.commStatPill,
+                      { backgroundColor: palette.accentSoft },
+                    ]}
+                  >
+                    <Ionicons name="location" size={14} color={palette.accent} />
+                    <Text style={[styles.commStatText, { color: palette.accent }]}>
+                      Exact Pins Open
+                    </Text>
+                  </View>
+                </View>
               </View>
-            );
-          })}
+
+              <Text style={[styles.commGridHeading, { color: palette.text }]}>
+                Houses Inside ({listings.filter((l) => l.broadArea === activeCommunity.broadArea).length})
+              </Text>
+
+              <View style={styles.commGrid}>
+                {listings
+                  .filter((l) => l.broadArea === activeCommunity.broadArea)
+                  .map((house) => {
+                    const housePhotos = getPhotosForListing(house);
+                    const primaryUnit = house.units[0];
+                    const rentLabel =
+                      house.kind === 'airbnb'
+                        ? `${formatKES(house.nightlyRate || 0)}/nt`
+                        : `${formatKES(primaryUnit?.monthlyRent || 0)}/mo`;
+                    return (
+                      <TouchableOpacity
+                        key={house.id}
+                        activeOpacity={0.9}
+                        style={[
+                          styles.commHouseCard,
+                          {
+                            width: COMM_CARD_WIDTH,
+                            backgroundColor: palette.surface,
+                            borderColor: palette.border,
+                          },
+                        ]}
+                        onPress={() => setSelectedListing(house)}
+                      >
+                        <View style={styles.commHouseImgWrap}>
+                          <Image
+                            source={{ uri: housePhotos[0] }}
+                            style={styles.commHouseImg}
+                            contentFit="cover"
+                          />
+                          <View style={styles.commHouseBadge}>
+                            <Ionicons name="lock-open" size={10} color="#FFFFFF" />
+                            <Text style={styles.commHouseBadgeText}>FREE</Text>
+                          </View>
+                        </View>
+                        <View style={styles.commHouseBody}>
+                          <Text
+                            style={[styles.commHouseTitle, { color: palette.text }]}
+                            numberOfLines={1}
+                          >
+                            {house.buildingName}
+                          </Text>
+                          <Text style={styles.commHousePrice} numberOfLines={1}>
+                            {primaryUnit?.type || 'Stay'} • {rentLabel}
+                          </Text>
+                          <View style={styles.commHousePinRow}>
+                            <Ionicons
+                              name="navigate"
+                              size={11}
+                              color="#059669"
+                              style={{ marginTop: 1 }}
+                            />
+                            <Text
+                              style={[
+                                styles.commHouseAddr,
+                                { color: palette.textSecondary },
+                              ]}
+                              numberOfLines={2}
+                            >
+                              {house.exactAddress}
+                            </Text>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={[styles.commHeading, { color: palette.text }]}>
+                Paid Scout Communities
+              </Text>
+              <Text style={[styles.commSub, { color: palette.textSecondary }]}>
+                Join once to unlock everything inside for free—exact GPS pins, full details, and direct member priority in chat.
+              </Text>
+
+              {communities.map((c) => {
+                const joined = joinedCommunityIds.includes(c.id);
+                const areaCount = listings.filter((l) => l.broadArea === c.broadArea).length;
+                return (
+                  <TouchableOpacity
+                    key={c.id}
+                    activeOpacity={0.92}
+                    onPress={() => {
+                      if (joined) {
+                        setActiveCommunityId(c.id);
+                      } else {
+                        Alert.alert(
+                          `Join ${c.name}`,
+                          `Pay ${formatKES(c.monthlyFee)}/mo to join this community and unlock all ${areaCount} houses inside ${c.broadArea} for free?`,
+                          [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                              text: `Pay ${formatKES(c.monthlyFee)} & Join`,
+                              onPress: () => {
+                                const res = joinCommunity(c.id);
+                                Alert.alert(res.ok ? 'Community Access' : 'Notice', res.message);
+                                if (res.ok) setActiveCommunityId(c.id);
+                              },
+                            },
+                          ]
+                        );
+                      }
+                    }}
+                    style={[
+                      styles.commCard,
+                      {
+                        backgroundColor: palette.surface,
+                        borderColor: joined ? '#05966966' : palette.border,
+                      },
+                    ]}
+                  >
+                    <View style={styles.commTop}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.commName, { color: palette.text }]}>
+                          {c.name}
+                        </Text>
+                        <Text style={[styles.commMeta, { color: palette.textMuted }]}>
+                          Owner: {c.scoutName} • {areaCount} houses shown ({c.listingsCount} total)
+                        </Text>
+                      </View>
+                      <Badge
+                        label={joined ? 'MEMBER' : `${formatKES(c.monthlyFee)}/mo`}
+                        tone={joined ? 'emerald' : 'amber'}
+                        icon={joined ? 'checkmark-circle' : 'star'}
+                      />
+                    </View>
+
+                    <View style={styles.commStatsRow}>
+                      <View
+                        style={[
+                          styles.commStatPill,
+                          { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' },
+                        ]}
+                      >
+                        <Ionicons name="people" size={13} color={palette.textSecondary} />
+                        <Text style={[styles.commStatText, { color: palette.text }]}>
+                          {c.members} members
+                        </Text>
+                      </View>
+                      {joined && (
+                        <View
+                          style={[
+                            styles.commStatPill,
+                            { backgroundColor: isDark ? '#063729' : '#ECFDF5' },
+                          ]}
+                        >
+                          <Ionicons name="lock-open" size={13} color="#059669" />
+                          <Text style={[styles.commStatText, { color: '#059669' }]}>
+                            All Free Inside
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <Text style={[styles.commPerk, { color: palette.textSecondary }]}>
+                      {c.perkSummary}
+                    </Text>
+
+                    <View
+                      style={[
+                        styles.commBtn,
+                        { backgroundColor: joined ? '#059669' : palette.primary },
+                      ]}
+                    >
+                      <Ionicons
+                        name={joined ? 'grid-outline' : 'lock-open-outline'}
+                        size={16}
+                        color={joined ? '#FFFFFF' : palette.primaryFg}
+                      />
+                      <Text
+                        style={[
+                          styles.commBtnText,
+                          { color: joined ? '#FFFFFF' : palette.primaryFg },
+                        ]}
+                      >
+                        {joined ? 'Enter Community • Free Houses' : `Join Community • ${formatKES(c.monthlyFee)}/mo`}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </>
+          )}
         </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={styles.feedScroll}>
+        <Animated.ScrollView
+          contentContainerStyle={styles.feedScroll}
+          scrollEventThrottle={16}
+          onScroll={Animated.event(
+            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+            { useNativeDriver: false }
+          )}
+        >
           {visibleListings.length === 0 ? (
             <View style={styles.emptyBox}>
               <Ionicons name="compass-outline" size={38} color={palette.textMuted} />
@@ -337,16 +590,19 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
               </Text>
             </View>
           ) : (
-            visibleListings.map((item) => {
+            visibleListings.map(({ item, reason }) => {
               const starred = starredIds.includes(item.id);
+              const trustLabel = item.verificationClaims?.propertyVisited
+                ? 'Visited'
+                : item.verificationClaims?.idChecked
+                  ? 'ID Checked'
+                  : item.verificationClaims?.phoneChecked
+                    ? 'Phone Checked'
+                    : 'Verified';
               const saved = savedIds.includes(item.id);
-              const unlocked = unlockedIds.includes(item.id);
               const isAirbnb = item.kind === 'airbnb';
               const isLandlord = item.postedByRole === 'host';
-              const rentHidden =
-                !isAirbnb && item.rentVisibility === 'location_and_rent' && !unlocked;
-              const slides = buildSlides(item);
-              const currentSlide = activeSlides[item.id] ?? 0;
+              const photos = getPhotosForListing(item);
 
               return (
                 <TouchableOpacity
@@ -355,433 +611,428 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                   onPress={() => setSelectedListing(item)}
                   style={[
                     styles.listingCard,
-                    { backgroundColor: palette.surface, borderColor: palette.border },
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(21,30,50,0.94)'
+                        : 'rgba(255,255,255,0.96)',
+                      borderColor: palette.border,
+                    },
                   ]}
                 >
-                  {/* Sliding Photos / Video Carousel */}
+                  {/* Auto-scrolling Real Photos (240px tall, clean surface) */}
                   <View style={styles.carouselWrap}>
-                    <ScrollView
-                      horizontal
-                      pagingEnabled
-                      showsHorizontalScrollIndicator={false}
-                      onMomentumScrollEnd={(e) => {
-                        const idx = Math.round(
-                          e.nativeEvent.contentOffset.x / SLIDE_WIDTH
-                        );
-                        setActiveSlides((prev) => ({ ...prev, [item.id]: idx }));
-                      }}
-                    >
-                      {slides.map((sl) => (
-                        <View
-                          key={sl.key}
-                          style={[
-                            styles.mediaSlide,
-                            { width: SLIDE_WIDTH, backgroundColor: sl.bg },
-                          ]}
+                    <AutoImageCarousel
+                      photos={photos}
+                      width={SLIDE_WIDTH}
+                      height={240}
+                      fallbackColor={item.imageUrl}
+                      autoScroll={!dataSaver}
+                      dataSaver={dataSaver}
+                      intervalMs={3600}
+                      onPressPhoto={() => setSelectedListing(item)}
+                    />
+
+                    {/* Top overlay: Badges (Verified, Airbnb, Landlord — no Unverified) + Stars & Save */}
+                    <View pointerEvents="box-none" style={styles.mediaTopOverlay}>
+                      <View style={styles.badgeWrap}>
+                        {(item.verified ||
+                          item.verificationClaims?.propertyVisited ||
+                          item.verificationClaims?.idChecked ||
+                          item.verificationClaims?.phoneChecked) && (
+                          <Badge
+                            label={trustLabel}
+                            tone="emerald"
+                            icon="shield-checkmark"
+                            small
+                          />
+                        )}
+                        {isAirbnb && (
+                          <Badge label="Airbnb" tone="amber" small />
+                        )}
+                        {isLandlord && (
+                          <Badge label="Landlord" tone="emerald" small />
+                        )}
+                      </View>
+
+                      <View style={styles.mediaActions}>
+                        <TouchableOpacity
+                          style={styles.iconPill}
+                          onPress={() => {
+                            if (requireAuth('star listings', () => toggleStar(item.id))) {
+                              toggleStar(item.id);
+                            }
+                          }}
                         >
-                          <View style={styles.mediaTopRow}>
-                            <View style={styles.badgeWrap}>
-                              {item.verified ? (
-                                <Badge
-                                  label="Verified"
-                                  tone="emerald"
-                                  icon="shield-checkmark"
-                                  small
-                                />
-                              ) : (
-                                <Badge label="Unverified" tone="muted" small />
-                              )}
-                              {isAirbnb && (
-                                <Badge label="Airbnb" tone="amber" small />
-                              )}
-                              {isLandlord && (
-                                <Badge label="Landlord" tone="emerald" small />
-                              )}
-                            </View>
-
-                            <View style={styles.mediaActions}>
-                              <TouchableOpacity
-                                style={styles.iconPill}
-                                onPress={() => toggleStar(item.id)}
-                              >
-                                <Ionicons
-                                  name={starred ? 'star' : 'star-outline'}
-                                  size={16}
-                                  color={starred ? '#FBBF24' : '#FFFFFF'}
-                                />
-                                <Text style={styles.starCount}>{item.stars}</Text>
-                              </TouchableOpacity>
-                              <TouchableOpacity
-                                style={styles.iconCircle}
-                                onPress={() => toggleSave(item.id)}
-                              >
-                                <Ionicons
-                                  name={saved ? 'bookmark' : 'bookmark-outline'}
-                                  size={16}
-                                  color={saved ? '#F97316' : '#FFFFFF'}
-                                />
-                              </TouchableOpacity>
-                            </View>
-                          </View>
-
-                          <View style={styles.mediaCenter}>
-                            <Ionicons
-                              name={sl.icon}
-                              size={sl.isVideo ? 48 : 38}
-                              color="rgba(255,255,255,0.88)"
-                            />
-                            <Text style={styles.slideLabel}>{sl.label}</Text>
-                            <Text style={styles.slideSub}>{sl.sub}</Text>
-                          </View>
-
-                          <View style={styles.slideDotsRow}>
-                            {slides.map((_, i) => (
-                              <View
-                                key={i}
-                                style={[
-                                  styles.slideDot,
-                                  i === currentSlide && styles.slideDotActive,
-                                ]}
-                              />
-                            ))}
-                          </View>
-                        </View>
-                      ))}
-                    </ScrollView>
+                          <Ionicons
+                            name={starred ? 'star' : 'star-outline'}
+                            size={15}
+                            color={starred ? '#FBBF24' : '#FFFFFF'}
+                          />
+                          <Text style={styles.starCount}>{item.stars}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.iconCircle}
+                          onPress={() => {
+                            if (requireAuth('save homes', () => toggleSave(item.id))) {
+                              toggleSave(item.id);
+                            }
+                          }}
+                        >
+                          <Ionicons
+                            name={saved ? 'bookmark' : 'bookmark-outline'}
+                            size={15}
+                            color={saved ? palette.accent : '#FFFFFF'}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
                   </View>
 
-                  {/* Clean Scannable Card Summary (Unlock/Booking moved inside tap-to-open!) */}
+                  {/* Clean Card Body: Name -> Unit Rows w/ Right-Aligned Free Rent -> Area Location */}
                   <View style={styles.cardBody}>
-                    <View style={styles.titleLine}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.buildingTitle, { color: palette.text }]}>
-                          {item.buildingName}
-                        </Text>
-                        <Text style={[styles.areaText, { color: palette.textSecondary }]}>
-                          {item.broadArea} • {item.ownerName}
-                        </Text>
-                      </View>
-                      <Badge
-                        label={item.availability === 'available' ? 'Available' : 'Taken'}
-                        tone={item.availability === 'available' ? 'emerald' : 'danger'}
-                        small
-                      />
-                    </View>
-
                     <Text
-                      style={[styles.caption, { color: palette.textSecondary }]}
-                      numberOfLines={2}
+                      style={[styles.buildingTitle, { color: palette.text }]}
+                      numberOfLines={1}
                     >
-                      {item.caption}
+                      {item.buildingName}
                     </Text>
 
-                    <View style={styles.rentSummaryRow}>
+                    <View style={{ gap: 4, marginTop: 6 }}>
                       {isAirbnb ? (
-                        <Text style={[styles.rentHighlight, { color: palette.accent }]}>
-                          {formatKES(item.nightlyRate || 0)} / night
-                        </Text>
-                      ) : rentHidden ? (
-                        <View style={styles.lockedRow}>
-                          <Ionicons name="lock-closed" size={14} color={palette.accent} />
+                        <View style={styles.unitPriceRow}>
+                          <Text style={[styles.unitRowLabel, { color: palette.textSecondary }]}>
+                            {item.units[0]?.type || 'Short Stay'}
+                          </Text>
                           <Text style={[styles.rentHighlight, { color: palette.accent }]}>
-                            Tap to unlock rent & exact pin
+                            {formatKES(item.nightlyRate || 0)}/night
                           </Text>
                         </View>
                       ) : (
-                        <Text style={[styles.rentHighlight, { color: palette.text }]}>
-                          From {formatKES(item.units[0]?.monthlyRent || 0)}/mo
-                        </Text>
+                        item.units.map((u) => (
+                          <View key={u.type} style={styles.unitPriceRow}>
+                            <Text style={[styles.unitRowLabel, { color: palette.textSecondary }]}>
+                              {u.type}
+                            </Text>
+                            <Text style={[styles.rentHighlight, { color: palette.text }]}>
+                              {formatKES(u.monthlyRent)}/mo
+                            </Text>
+                          </View>
+                        ))
                       )}
-                      <View style={styles.tapHint}>
-                        <Text style={[styles.tapHintText, { color: palette.accent }]}>
-                          Details
-                        </Text>
-                        <Ionicons name="chevron-forward" size={14} color={palette.accent} />
-                      </View>
                     </View>
 
-                    <View style={styles.chipsWrap}>
-                      {item.landmarks.slice(0, 2).map((lm, i) => (
-                        <Badge
-                          key={i}
-                          label={`${lm.category}: ${lm.name}`}
-                          tone="muted"
-                          icon="location-outline"
-                          small
-                        />
-                      ))}
-                      {item.amenities.slice(0, 2).map((am) => (
-                        <Badge key={am} label={am} tone="muted" small />
-                      ))}
+                    <View style={styles.areaLocRow}>
+                      <Ionicons name="location-outline" size={13} color={palette.textMuted} />
+                      <Text
+                        style={[styles.areaLocText, { color: palette.textMuted }]}
+                        numberOfLines={1}
+                      >
+                        {item.broadArea}, Nairobi
+                      </Text>
                     </View>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '600',
+                        color: item.lastHeartbeatDaysAgo <= 3 ? palette.emerald : palette.textMuted,
+                        marginTop: 4,
+                      }}
+                    >
+                      {item.lastHeartbeatDaysAgo === 0
+                        ? 'Confirmed today • Not a reservation'
+                        : `Confirmed ${item.lastHeartbeatDaysAgo}d ago • Not a reservation`}
+                    </Text>
+                    {reason ? (
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '700',
+                          color: palette.accent,
+                          marginTop: 4,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {reason}
+                      </Text>
+                    ) : null}
                   </View>
                 </TouchableOpacity>
               );
             })
           )}
-        </ScrollView>
+        </Animated.ScrollView>
       )}
 
-      {/* Full Listing Detail Modal — ALL Unlock, Viewing Fee, Chat & Report actions live here */}
+      {/* Full-Screen Listing Detail Page (matching Next Hub reference design) */}
       <Modal
         visible={!!selectedListing}
         animationType="slide"
-        transparent
+        presentationStyle="fullScreen"
         onRequestClose={() => setSelectedListing(null)}
       >
-        <View style={[styles.modalBackdrop, { backgroundColor: palette.overlay }]}>
-          <View style={[styles.modalSheet, { backgroundColor: palette.bg }]}>
-            {selectedListing && (() => {
-              const unlocked = unlockedIds.includes(selectedListing.id);
-              const following = followingIds.includes(selectedListing.ownerId);
-              const isAirbnb = selectedListing.kind === 'airbnb';
-              const isLandlord = selectedListing.postedByRole === 'host';
-              const rentHidden =
-                !isAirbnb &&
-                selectedListing.rentVisibility === 'location_and_rent' &&
-                !unlocked;
+        {selectedListing && (
+          <ListingDetailScreen
+            listing={selectedListing}
+            onClose={() => setSelectedListing(null)}
+            onSelectListing={(next) => setSelectedListing(next)}
+            onOpenThread={onOpenThread}
+          />
+        )}
+      </Modal>
 
-              return (
-                <ScrollView showsVerticalScrollIndicator={false}>
-                  <View style={styles.modalHeader}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.modalTitle, { color: palette.text }]}>
-                        {selectedListing.buildingName}
-                      </Text>
-                      <Text style={[styles.modalSub, { color: palette.textSecondary }]}>
-                        {selectedListing.broadArea} • Plot {selectedListing.plotNumber}
-                      </Text>
-                    </View>
-                    <TouchableOpacity onPress={() => setSelectedListing(null)}>
-                      <Ionicons name="close-circle" size={28} color={palette.textMuted} />
-                    </TouchableOpacity>
-                  </View>
+      {/* Core Renter Filters Bottom Sheet */}
+      <Modal
+        visible={showFilterModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowFilterModal(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            justifyContent: 'flex-end',
+            backgroundColor: palette.overlay,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: palette.surface,
+              borderTopLeftRadius: Radii.xl,
+              borderTopRightRadius: Radii.xl,
+              padding: Spacing.xl,
+              maxHeight: '85%',
+            }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: Spacing.md,
+              }}
+            >
+              <Text style={{ fontSize: 18, fontWeight: '900', color: palette.text }}>
+                Filter Homes
+              </Text>
+              <TouchableOpacity onPress={() => setShowFilterModal(false)}>
+                <Ionicons name="close-circle" size={26} color={palette.textMuted} />
+              </TouchableOpacity>
+            </View>
 
-                  <View
-                    style={[
-                      styles.detailCard,
-                      { backgroundColor: palette.surface, borderColor: palette.border },
-                    ]}
-                  >
-                    <View style={styles.ownerRow}>
-                      <Text style={[styles.ownerName, { color: palette.text }]}>
-                        {selectedListing.ownerName}{' '}
-                        <Text style={{ color: palette.textMuted, fontWeight: '500' }}>
-                          {selectedListing.ownerHandle}
-                        </Text>
-                      </Text>
-                      <TouchableOpacity
-                        onPress={() => toggleFollow(selectedListing.ownerId)}
-                      >
-                        <Text
-                          style={{
-                            color: following ? palette.emerald : palette.accent,
-                            fontWeight: '800',
-                            fontSize: 12,
-                          }}
-                        >
-                          {following ? 'Following' : '+ Follow'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                    <Text style={[styles.caption, { color: palette.textSecondary }]}>
-                      {selectedListing.caption}
-                    </Text>
-                  </View>
-
-                  {/* Units / Rent */}
-                  <View
-                    style={[
-                      styles.detailCard,
-                      { backgroundColor: palette.surface, borderColor: palette.border },
-                    ]}
-                  >
-                    <Text style={[styles.modalLabel, { color: palette.text }]}>
-                      {isAirbnb ? 'Stay Rates' : 'Units, Rent & Deposit'}
-                    </Text>
-                    {isAirbnb ? (
-                      <Text style={[styles.unitLine, { color: palette.text }]}>
-                        {formatKES(selectedListing.nightlyRate || 0)}/night • Cleaning{' '}
-                        {formatKES(selectedListing.cleaningFee || 0)} • Max{' '}
-                        {selectedListing.maxGuests} guests
-                      </Text>
-                    ) : rentHidden ? (
-                      <Text style={{ color: palette.accent, fontWeight: '700', fontSize: 13 }}>
-                        Unlock below ({formatKES(selectedListing.unlockFee)}) to reveal rent, deposit & exact location.
-                      </Text>
-                    ) : (
-                      selectedListing.units.map((u) => (
-                        <Text
-                          key={u.type}
-                          style={[styles.unitLine, { color: palette.text }]}
-                        >
-                          {u.type}: {formatKES(u.monthlyRent)}/mo (Deposit:{' '}
-                          {formatKES(u.deposit)})
-                        </Text>
-                      ))
-                    )}
-                  </View>
-
-                  {/* Landmarks & Amenities */}
-                  <View
-                    style={[
-                      styles.detailCard,
-                      { backgroundColor: palette.surface, borderColor: palette.border },
-                    ]}
-                  >
-                    <Text style={[styles.modalLabel, { color: palette.text }]}>
-                      Nearby Landmarks & Amenities
-                    </Text>
-                    <View style={styles.chipsWrap}>
-                      {selectedListing.landmarks.map((lm, i) => (
-                        <Badge
-                          key={i}
-                          label={`${lm.category}: ${lm.name}`}
-                          tone="amber"
-                          icon="location-outline"
-                        />
-                      ))}
-                      {selectedListing.amenities.map((am) => (
-                        <Badge key={am} label={am} tone="muted" />
-                      ))}
-                    </View>
-                  </View>
-
-                  {/* Unlock Location Action */}
-                  {!isAirbnb && (
-                    <View
-                      style={[
-                        styles.detailCard,
-                        { backgroundColor: palette.surface, borderColor: palette.border },
-                      ]}
-                    >
-                      <Text style={[styles.modalLabel, { color: palette.text }]}>
-                        Exact Location Pin
-                      </Text>
-                      {unlocked ? (
-                        <View
-                          style={[
-                            styles.revealedPin,
-                            { backgroundColor: palette.emeraldSoft },
-                          ]}
-                        >
-                          <Ionicons
-                            name="navigate-circle"
-                            size={18}
-                            color={palette.emerald}
-                          />
-                          <Text style={{ color: palette.emeraldText, flex: 1, fontSize: 13 }}>
-                            {selectedListing.exactAddress} ({selectedListing.gpsLabel})
-                          </Text>
-                        </View>
-                      ) : (
-                        <TouchableOpacity
-                          style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                          onPress={() => handleUnlock(selectedListing)}
-                        >
-                          <Ionicons name="lock-open-outline" size={17} color="#FFFFFF" />
-                          <Text style={styles.primaryBtnText}>
-                            {selectedListing.unlockFee === 0
-                              ? 'Reveal Free Landlord GPS Pin'
-                              : `Unlock Location • ${formatKES(selectedListing.unlockFee)}`}
-                          </Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  )}
-
-                  {/* Book Viewing / Airbnb Booking */}
-                  {!isLandlord && (
-                    <View
-                      style={[
-                        styles.detailCard,
-                        { backgroundColor: palette.surface, borderColor: palette.border },
-                      ]}
-                    >
-                      <Text style={[styles.modalLabel, { color: palette.text }]}>
-                        {isAirbnb
-                          ? 'Direct Host Booking (Trusted Fund)'
-                          : 'Book Viewing (Trusted Fund)'}
-                      </Text>
-                      <TextInput
-                        style={[
-                          styles.modalInput,
-                          {
-                            backgroundColor: palette.bg,
-                            borderColor: palette.borderStrong,
-                            color: palette.text,
-                          },
-                        ]}
-                        value={bookingDate}
-                        onChangeText={setBookingDate}
-                        placeholder="Preferred date & time"
-                        placeholderTextColor={palette.textMuted}
-                      />
-                      <Text style={[styles.escrowNote, { color: palette.emeraldText }]}>
-                        100% held safely until you share your Check-In PIN in person.
-                      </Text>
-                      <TouchableOpacity
-                        style={[styles.primaryBtn, { backgroundColor: palette.emerald }]}
-                        onPress={() => {
-                          handleBook(selectedListing);
-                          setSelectedListing(null);
-                        }}
-                      >
-                        <Ionicons name="shield-checkmark" size={17} color="#FFFFFF" />
-                        <Text style={styles.primaryBtnText}>
-                          {isAirbnb
-                            ? `Book Stay • ${formatKES(
-                                (selectedListing.nightlyRate || 0) +
-                                  (selectedListing.cleaningFee || 0)
-                              )}`
-                            : `Book Viewing • ${formatKES(selectedListing.viewingFee)}`}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
-
-                  <TouchableOpacity
-                    style={[
-                      styles.outlineBtn,
-                      {
-                        backgroundColor: palette.surface,
-                        borderColor: palette.borderStrong,
-                      },
-                    ]}
-                    onPress={() => handleChat(selectedListing)}
-                  >
-                    <Ionicons name="chatbubble-outline" size={16} color={palette.text} />
-                    <Text style={[styles.outlineBtnText, { color: palette.text }]}>
-                      Ask in Inbox
-                    </Text>
-                  </TouchableOpacity>
-
-                  {!isAirbnb && (
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {/* Area */}
+              <Text style={{ fontSize: 12, fontWeight: '800', color: palette.textSecondary, marginBottom: 6 }}>
+                Area
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: Spacing.md }}>
+                {(['All', ...NAIROBI_AREAS] as ('All' | BroadArea)[]).map((a) => {
+                  const active = areaFilter === a;
+                  return (
                     <TouchableOpacity
-                      style={styles.flagBtn}
-                      disabled={flaggedIds.includes(selectedListing.id)}
-                      onPress={() => handleFlag(selectedListing)}
+                      key={`f-area-${a}`}
+                      onPress={() => setAreaFilter(a)}
+                      style={{
+                        paddingHorizontal: 11,
+                        paddingVertical: 6,
+                        borderRadius: Radii.pill,
+                        borderWidth: 1,
+                        backgroundColor: active ? palette.primary : palette.bg,
+                        borderColor: active ? palette.primary : palette.border,
+                      }}
                     >
-                      <Ionicons name="flag-outline" size={15} color={palette.danger} />
-                      <Text style={[styles.flagText, { color: palette.danger }]}>
-                        {flaggedIds.includes(selectedListing.id)
-                          ? 'Already reported by you'
-                          : 'Report Fake or Taken (2 flags pause & refund 50%)'}
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: active ? palette.primaryFg : palette.text }}>
+                        {a === 'All' ? 'All Areas' : a}
                       </Text>
                     </TouchableOpacity>
-                  )}
-                </ScrollView>
-              );
-            })()}
+                  );
+                })}
+              </View>
+
+              {/* Unit Type */}
+              <Text style={{ fontSize: 12, fontWeight: '800', color: palette.textSecondary, marginBottom: 6 }}>
+                Unit Type
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: Spacing.md }}>
+                {(['All', ...UNIT_TYPES] as ('All' | UnitType)[]).map((u) => {
+                  const active = unitFilter === u;
+                  return (
+                    <TouchableOpacity
+                      key={`f-unit-${u}`}
+                      onPress={() => setUnitFilter(u)}
+                      style={{
+                        paddingHorizontal: 11,
+                        paddingVertical: 6,
+                        borderRadius: Radii.pill,
+                        borderWidth: 1,
+                        backgroundColor: active ? palette.primary : palette.bg,
+                        borderColor: active ? palette.primary : palette.border,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: active ? palette.primaryFg : palette.text }}>
+                        {u === 'All' ? 'Any Unit' : u}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Max Rent */}
+              <Text style={{ fontSize: 12, fontWeight: '800', color: palette.textSecondary, marginBottom: 6 }}>
+                Max Monthly Rent
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: Spacing.md }}>
+                {[
+                  { label: 'Any', val: null },
+                  { label: '≤ KES 5k', val: 5000 },
+                  { label: '≤ KES 10k', val: 10000 },
+                  { label: '≤ KES 15k', val: 15000 },
+                  { label: '≤ KES 25k', val: 25000 },
+                ].map((opt) => {
+                  const active = maxRentFilter === opt.val;
+                  return (
+                    <TouchableOpacity
+                      key={`f-rent-${opt.label}`}
+                      onPress={() => setMaxRentFilter(opt.val)}
+                      style={{
+                        paddingHorizontal: 11,
+                        paddingVertical: 6,
+                        borderRadius: Radii.pill,
+                        borderWidth: 1,
+                        backgroundColor: active ? palette.accent : palette.bg,
+                        borderColor: active ? palette.accent : palette.border,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : palette.text }}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Freshness & Verification */}
+              <Text style={{ fontSize: 12, fontWeight: '800', color: palette.textSecondary, marginBottom: 6 }}>
+                Trust & Freshness
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: Spacing.lg }}>
+                <TouchableOpacity
+                  onPress={() => setFreshOnly((v) => !v)}
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                    borderRadius: Radii.pill,
+                    borderWidth: 1,
+                    backgroundColor: freshOnly ? palette.emerald : palette.bg,
+                    borderColor: freshOnly ? palette.emerald : palette.border,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: freshOnly ? '#FFFFFF' : palette.text }}>
+                    {freshOnly ? '✓ Confirmed ≤ 3d' : 'Confirmed ≤ 3d'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setVisitedOnly((v) => !v)}
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                    borderRadius: Radii.pill,
+                    borderWidth: 1,
+                    backgroundColor: visitedOnly ? palette.emerald : palette.bg,
+                    borderColor: visitedOnly ? palette.emerald : palette.border,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: visitedOnly ? '#FFFFFF' : palette.text }}>
+                    {visitedOnly ? '✓ Visited On-Site' : 'Visited On-Site Only'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+              <TouchableOpacity
+                onPress={resetRenterFilters}
+                style={{
+                  flex: 1,
+                  paddingVertical: 12,
+                  borderRadius: Radii.pill,
+                  alignItems: 'center',
+                  borderWidth: 1,
+                  borderColor: palette.borderStrong,
+                  backgroundColor: palette.bg,
+                }}
+              >
+                <Text style={{ fontSize: 14, fontWeight: '800', color: palette.text }}>
+                  Reset
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setShowFilterModal(false)}
+                style={{
+                  flex: 2,
+                  paddingVertical: 12,
+                  borderRadius: Radii.pill,
+                  alignItems: 'center',
+                  backgroundColor: palette.primary,
+                }}
+              >
+                <Text style={{ fontSize: 14, fontWeight: '800', color: palette.primaryFg }}>
+                  Show {visibleListings.length} Homes
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
-    </View>
+    </LinearGradient>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  bgOrbTop: {
+    position: 'absolute',
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+    top: -80,
+    right: -70,
+  },
+  bgOrbBottom: {
+    position: 'absolute',
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    bottom: -60,
+    left: -80,
+  },
+  mediaTopOverlay: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  unitPriceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  unitRowLabel: {
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  areaLocRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 8,
+  },
+  areaLocText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
   floatingHeaderWrap: {
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.sm,
@@ -853,7 +1104,11 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     elevation: 3,
   },
-  carouselWrap: { height: 210 },
+  carouselWrap: {
+    height: 240,
+    overflow: 'hidden',
+    position: 'relative',
+  },
   mediaSlide: {
     height: 210,
     padding: Spacing.md,
@@ -898,8 +1153,12 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     backgroundColor: 'rgba(255,255,255,0.38)',
   },
-  slideDotActive: { width: 18, backgroundColor: '#F97316' },
-  cardBody: { padding: Spacing.md + 2, gap: 8 },
+  slideDotActive: { width: 18, backgroundColor: '#EA580C' },
+  cardBody: {
+    padding: Spacing.md + 2,
+    gap: 2,
+    zIndex: 1,
+  },
   titleLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   buildingTitle: { fontSize: 18, fontWeight: '900' },
   areaText: { fontSize: 12, fontWeight: '600', marginTop: 1 },
@@ -938,6 +1197,76 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   commBtnText: { fontSize: 14, fontWeight: '800' },
+  commBackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
+  commBackText: { fontSize: 14, fontWeight: '800' },
+  commBanner: {
+    borderRadius: Radii.xl,
+    padding: Spacing.md + 2,
+    borderWidth: 1,
+    gap: 10,
+  },
+  commStatsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+  commStatPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radii.pill,
+  },
+  commStatText: { fontSize: 12, fontWeight: '800' },
+  commGridHeading: { fontSize: 15, fontWeight: '900', marginTop: 4 },
+  commGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: COMM_GRID_GAP,
+  },
+  commHouseCard: {
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  commHouseImgWrap: {
+    width: '100%',
+    height: 112,
+    position: 'relative',
+    backgroundColor: '#1E293B',
+  },
+  commHouseImg: { width: '100%', height: '100%' },
+  commHouseBadge: {
+    position: 'absolute',
+    top: 7,
+    left: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#059669',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: Radii.pill,
+  },
+  commHouseBadgeText: { color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' },
+  commHouseBody: { padding: 9, gap: 3 },
+  commHouseTitle: { fontSize: 13, fontWeight: '900' },
+  commHousePrice: { fontSize: 11.5, fontWeight: '700', color: '#EA580C' },
+  commHousePinRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 3,
+    marginTop: 2,
+  },
+  commHouseAddr: { fontSize: 10.5, lineHeight: 14, flex: 1 },
   emptyBox: { alignItems: 'center', paddingVertical: 60, gap: 8 },
   emptyTitle: { fontSize: 16, fontWeight: '800' },
   emptySub: { fontSize: 13, textAlign: 'center' },

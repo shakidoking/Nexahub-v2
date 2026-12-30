@@ -44,18 +44,16 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         </Text>
       </View>
 
-      {/* Center: Floating Nexa Hub pill */}
-      <View
-        style={[
-          styles.centerPill,
-          { backgroundColor: palette.navBg, borderColor: palette.navBorder },
-        ]}
-      >
-        <NexaLogo size={22} compact />
-      </View>
-
-      {/* Right: Optional two-line settings/activity trigger */}
+      {/* Right: Optional icon + floating Nexa Hub mark pinned to one side */}
       <View style={styles.sideRight}>
+        <View
+          style={[
+            styles.logoPill,
+            { backgroundColor: palette.navBg, borderColor: palette.navBorder },
+          ]}
+        >
+          <NexaLogo size={20} compact />
+        </View>
         {rightIcon && onRightPress ? (
           <TouchableOpacity
             onPress={onRightPress}
@@ -86,7 +84,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     paddingRight: 8,
   },
-  centerPill: {
+  logoPill: {
     paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: Radii.pill,
@@ -98,8 +96,10 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   sideRight: {
-    flex: 1,
-    alignItems: 'flex-end',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
   },
   eyebrow: {
     fontSize: 9,

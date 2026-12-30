@@ -3,6 +3,7 @@ import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { GuestPromptModal } from './src/components/GuestPromptModal';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { InboxScreen } from './src/screens/InboxScreen';
 import { OnboardingFlow } from './src/screens/OnboardingFlow';
@@ -25,7 +26,15 @@ const TABS: {
 ];
 
 const AppShell: React.FC = () => {
-  const { stage, palette, themeMode } = useNexa();
+  const {
+    stage,
+    palette,
+    themeMode,
+    guestPrompt,
+    dismissGuestPrompt,
+    signInFromGuestPrompt,
+    requireAuth,
+  } = useNexa();
   const [tab, setTab] = useState<MainTab>('home');
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
 
@@ -39,6 +48,12 @@ const AppShell: React.FC = () => {
   }
 
   const openThread = (threadId: string) => {
+    if (!requireAuth('send messages', () => {
+      setPendingThreadId(threadId);
+      setTab('inbox');
+    })) {
+      return;
+    }
     setPendingThreadId(threadId);
     setTab('inbox');
   };
@@ -62,7 +77,14 @@ const AppShell: React.FC = () => {
         {tab === 'profile' && <ProfileScreen />}
       </View>
 
-      {/* Floating iPhone-Style Bottom Navigation Pill */}
+      <GuestPromptModal
+        visible={guestPrompt.visible}
+        actionLabel={guestPrompt.actionLabel}
+        onDismiss={dismissGuestPrompt}
+        onSignIn={signInFromGuestPrompt}
+      />
+
+      {/* Floating Bottom Navigation Pill */}
       <View pointerEvents="box-none" style={styles.floatingNavOuter}>
         <View
           style={[

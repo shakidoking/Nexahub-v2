@@ -27,7 +27,13 @@ export type Amenity =
   | 'Security / CCTV'
   | 'Backup Power';
 
-export type LandmarkCategory = 'School' | 'Hospital' | 'Stage' | 'Shopping';
+export type LandmarkCategory =
+  | 'School'
+  | 'Hospital'
+  | 'Stage'
+  | 'Bank'
+  | 'Supermarket'
+  | 'Shopping';
 
 export interface NearbyLandmark {
   category: LandmarkCategory;
@@ -78,10 +84,20 @@ export type RentVisibilityMode = 'location_only' | 'location_and_rent';
 
 export type ListingKind = 'plot_apartment' | 'airbnb';
 
+export type ListingStatus =
+  | 'draft'
+  | 'under_review'
+  | 'live'
+  | 'needs_update'
+  | 'paused'
+  | 'rejected';
+
 export interface UnitOption {
   type: UnitType;
   monthlyRent: number;
   deposit: number;
+  quantity?: number;
+  availability?: 'available' | 'taken';
 }
 
 export interface HomeListing {
@@ -101,15 +117,28 @@ export interface HomeListing {
   units: UnitOption[];
   amenities: Amenity[];
   imageUrl: string;
+  mediaUris?: string[];
+  videoUri?: string;
   caption: string;
   stars: number;
   availability: 'available' | 'taken' | 'paused';
+  status?: ListingStatus;
   lastHeartbeatDaysAgo: number;
   flagCount: number;
+  // Verification claims (shown separately — never implied as a tenancy guarantee)
+  verificationClaims?: {
+    phoneChecked: boolean;
+    idChecked: boolean;
+    caretakerPermission: boolean;
+    propertyVisited: boolean;
+  };
+  // Freshness confirmation (not a reservation)
+  confirmedAt?: string;
+  confirmationExpiresAt?: string;
   // Scout pricing & privacy
-  unlockFee: number; // 0 if free (Landlord/Host choice), else 100–200
+  unlockFee: number; // 0 if free (Landlord/Host choice), else 100–200 (credited toward viewing)
   rentVisibility: RentVisibilityMode;
-  viewingFee: number; // Scout-set Booked Viewing fee; 0 for Landlord direct
+  viewingFee: number; // Flat verified-work fee; 0 for Landlord direct
   privateCaretakerPhone?: string; // INTERNAL ONLY — never shown to Seekers
   permissionAttested?: boolean;
   // Airbnb specific
@@ -117,6 +146,39 @@ export interface HomeListing {
   cleaningFee?: number;
   maxGuests?: number;
   availableDates?: string;
+  guestRules?: string;
+  cancellationTerms?: string;
+}
+
+export type DisputeStatus =
+  | 'open'
+  | 'under_review'
+  | 'refunded'
+  | 'dismissed'
+  | 'appealed';
+
+export interface ListingReport {
+  id: string;
+  listingId: string;
+  reporterId: string;
+  reason: string;
+  note?: string;
+  evidenceUri?: string;
+  status: DisputeStatus;
+  createdAt: string;
+}
+
+export interface ViewingReview {
+  id: string;
+  bookingId: string;
+  listingId: string;
+  scoutId: string;
+  availabilityAccurate: boolean;
+  punctual: boolean;
+  matchedListing: boolean;
+  comment?: string;
+  scoutResponse?: string;
+  createdAt: string;
 }
 
 export interface PaidCommunity {
@@ -167,6 +229,7 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   maskedPhone?: boolean;
+  bookingId?: string;
 }
 
 export interface ChatThread {
@@ -178,6 +241,8 @@ export interface ChatThread {
   counterpartRole: UserRole;
   verified: boolean;
   unread: number;
+  isCommunityMember?: boolean;
+  communityName?: string;
   messages: ChatMessage[];
 }
 
@@ -188,19 +253,74 @@ export interface AppNotification {
   body: string;
   timeAgo: string;
   read: boolean;
+  threadId?: string;
+  bookingId?: string;
+  deliveryType?: 'in_app' | 'os_push';
 }
+
+export type ServicePricingMode = 'fixed' | 'hourly' | 'quote';
+
+export interface ServiceListing {
+  id: string;
+  title: string;
+  category: ProductCategory;
+  description: string;
+  providerId: string;
+  providerName: string;
+  serviceArea: BroadArea;
+  serviceMode: 'on_site' | 'in_shop' | 'both';
+  pricingMode: ServicePricingMode;
+  basePrice: number;
+  availabilityLabel: string;
+  bookingNote?: string;
+  imageUrl: string;
+  rating: number;
+  status: ListingStatus;
+}
+
+export interface UserPreferences {
+  preferredAreas: BroadArea[];
+  minRent: number | null;
+  maxRent: number | null;
+  preferredUnit: UnitType | 'All';
+  moveInTiming: 'Immediately' | 'This Month' | 'Next Month' | 'Flexible';
+}
+
+export type BookingStageStatus =
+  | 'pending_hold'
+  | 'accepted'
+  | 'adjusted'
+  | 'paid'
+  | 'released'
+  | 'declined'
+  | 'unconfirmed'
+  | 'cancelled'
+  | 'no_show'
+  | 'disputed';
 
 export interface EscrowBooking {
   id: string;
   listingId: string;
+  threadId?: string;
   buildingName: string;
   broadArea: BroadArea;
   kind: 'viewing' | 'airbnb';
   scoutOrHostName: string;
   scheduledFor: string;
+  totalFee: number;
+  holdAmount: number;
+  balanceDue: number;
   amountHeld: number;
+  unlockFeeCharged?: number;
+  unlockCredited?: boolean;
+  replyDeadlineAt?: string;
+  isReservation?: boolean; // false for viewing confirmations (availability check only)
+  exactAddress?: string;
+  gpsLabel?: string;
   checkInPin: string;
   status: 'held' | 'released' | 'refunded';
+  stageStatus: BookingStageStatus;
+  adjustmentNote?: string;
 }
 
 export interface ShopOrder {
@@ -215,4 +335,11 @@ export interface ShopOrder {
   deliveryCode: string;
   payoutDestination: 'M-Pesa' | 'Nexa Wallet';
   status: 'in_transit' | 'delivered' | 'cancelled';
+  scheduledFor?: string;
+  isService?: boolean;
+}
+
+export interface CartItem {
+  productId: string;
+  quantity: number;
 }

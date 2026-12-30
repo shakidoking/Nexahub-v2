@@ -46,7 +46,7 @@ export const LIGHT_PALETTE: Palette = {
   primarySoft: '#F1F5F9',
   primaryText: '#0F172A',
   primaryFg: '#FFFFFF',
-  accent: '#F97316',
+  accent: '#EA580C',
   accentSoft: '#FFF7ED',
   emerald: '#059669',
   emeraldSoft: '#ECFDF5',
