@@ -42,3 +42,16 @@ Domain vocabulary for Nexa Hub. Terms here define business meaning, not implemen
 - **Shop**: Separate product-first local marketplace with neighborhood visibility, search, and filters.
 - **Inbox**: Unified hub for booking/order chats, messages, and notifications, enforcing the No-Phone-Sharing Rule.
 - **Role Profile**: Account view tailored to the user's role—showing saved/followed/communities for Seekers, plus listings/products, creation tools, community progress, and earnings for Scouts, Merchants, Hosts, and Airbnb Hosts.
+
+## Frozen Prototype Rules (Pre-Server Contract)
+
+These rules match `mockAdapter.booking.rules` and must remain identical when moved to the backend:
+
+- **Location Unlock Fee**: KES 100–200 for a Scout listing; optional or free for a Host/Landlord direct listing.
+- **Viewing & Airbnb Hold**: Viewing commitment hold is up to **KES 100**. Airbnb hold is **10%** of nightly rate plus cleaning fee.
+- **Unlock Credit**: Any Location Unlock fee already paid on a listing is credited toward that listing's viewing fee (never charged twice).
+- **2-Hour Reply Window**: If a Scout does not reply within **2 hours**, the viewing hold is refunded.
+- **Flag & Pause Rule**: **2 seeker flags** pause a listing and refund **50%** of the Location Unlock fee.
+- **Release Codes**: **Check-In PIN** releases a Home booking. **Delivery Code** releases a Shop order.
+- **Chat Access & Privacy**: Seeker-to-seeker chat is blocked (`isPermittedPair`). Phone numbers in chat stay masked.
+- **Demo Wallet Notice**: Wallet balance starts at a local demo value (**KES 50,000**). Trusted Fund is simulated until a licensed payment provider and EARB clearance are in place.

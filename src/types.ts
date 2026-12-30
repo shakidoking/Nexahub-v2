@@ -20,12 +20,27 @@ export type UnitType =
 
 export type Amenity =
   | '24/7 Water'
+  | 'Borehole Water'
+  | 'Token Electricity'
   | 'Lift'
   | 'Parking'
   | 'Swimming Pool'
   | 'Wi-Fi'
   | 'Security / CCTV'
-  | 'Backup Power';
+  | 'Electric Fence'
+  | 'Perimeter Wall'
+  | 'Gate Guard'
+  | 'Backup Power'
+  | 'Balcony'
+  | 'Hot Shower'
+  | 'Kitchen Cabinets'
+  | 'Tiled Floors'
+  | 'Built-in Wardrobe'
+  | 'Garbage Collection'
+  | 'Solar Water Heater'
+  | 'Pet Friendly'
+  | 'Wheelchair Access'
+  | 'Laundry Area';
 
 export type LandmarkCategory =
   | 'School'
@@ -138,6 +153,7 @@ export interface HomeListing {
   // Scout pricing & privacy
   unlockFee: number; // 0 if free (Landlord/Host choice), else 100–200 (credited toward viewing)
   rentVisibility: RentVisibilityMode;
+  hideDeposit?: boolean;
   viewingFee: number; // Flat verified-work fee; 0 for Landlord direct
   privateCaretakerPhone?: string; // INTERNAL ONLY — never shown to Seekers
   permissionAttested?: boolean;
@@ -220,6 +236,8 @@ export interface Product {
   deliveryType: 'free' | 'flat';
   deliveryFee: number;
   imageUrl: string;
+  mediaUris?: string[];
+  videoUri?: string;
   description: string;
 }
 
@@ -274,6 +292,8 @@ export interface ServiceListing {
   availabilityLabel: string;
   bookingNote?: string;
   imageUrl: string;
+  mediaUris?: string[];
+  videoUri?: string;
   rating: number;
   status: ListingStatus;
 }
@@ -343,3 +363,93 @@ export interface CartItem {
   productId: string;
   quantity: number;
 }
+
+export interface UserSettings {
+  account: {
+    name: string;
+    phone: string;
+    username: string;
+    bio: string;
+    avatarUri: string | null;
+    bannerUri: string | null;
+    bannerPresetId: string;
+    homeArea: BroadArea;
+    activeRole: UserRole;
+  };
+  wallet: {
+    balance: number; // Demo balance only until a licensed payment provider exists
+    payoutDestination: 'M-Pesa' | 'Nexa Wallet';
+  };
+  preferences: UserPreferences;
+  appearance: {
+    themeMode: 'light' | 'dark';
+    texture: 'default';
+  };
+  notifications: {
+    bookings: boolean;
+    chats: boolean;
+    offers: boolean;
+  };
+  privacy: {
+    privateProfile: boolean;
+    allowMessagesFrom: 'Everyone' | 'Verified Only';
+    blockedIds: string[];
+  };
+  device: {
+    dataSaver: boolean;
+  };
+}
+
+export interface Place {
+  id: string;
+  buildingName: string;
+  plotNumber: string;
+  broadArea: BroadArea;
+  landmarks: NearbyLandmark[];
+  exactAddress: string;
+  gpsLabel: string;
+  amenities: Amenity[];
+  imageUrl: string;
+  mediaUris?: string[];
+}
+
+export interface RentOffer {
+  id: string;
+  placeId: string;
+  kind: 'rent';
+  postedByRole: 'scout' | 'host';
+  ownerId: string;
+  ownerName: string;
+  ownerHandle: string;
+  verified: boolean;
+  units: UnitOption[];
+  unlockFee: number;
+  rentVisibility: RentVisibilityMode;
+  viewingFee: number;
+  privateCaretakerPhone?: string;
+  permissionAttested?: boolean;
+  availability: 'available' | 'taken' | 'paused';
+  status: ListingStatus;
+}
+
+export interface StayOffer {
+  id: string;
+  placeId: string;
+  kind: 'stay';
+  postedByRole: 'airbnb_host';
+  ownerId: string;
+  ownerName: string;
+  ownerHandle: string;
+  verified: boolean;
+  unitType: UnitType;
+  maxGuests: number;
+  nightlyRate: number;
+  cleaningFee: number;
+  availableDates?: string;
+  guestRules?: string;
+  cancellationTerms?: string;
+  availability: 'available' | 'taken' | 'paused';
+  status: ListingStatus;
+}
+
+export type Offer = RentOffer | StayOffer;

@@ -66,6 +66,7 @@ export const ShopScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
   const {
     palette,
     products,
+    services,
     createShopOrder,
     cartItems,
     addToCart,
@@ -119,7 +120,31 @@ export const ShopScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     const allowedSet = new Set(
       marketMode === 'products' ? PRODUCT_CATEGORIES : SERVICE_CATEGORIES
     );
-    const base = products.filter((p) => {
+    const mappedServices: Product[] =
+      marketMode === 'services'
+        ? services
+            .filter((s) => s.status !== 'rejected' && s.status !== 'draft')
+            .map((s) => ({
+              id: s.id,
+              title: s.title,
+              category: s.category,
+              condition: 'New' as const,
+              price: s.basePrice,
+              stock: 99,
+              merchantId: s.providerId,
+              merchantName: s.providerName,
+              shopArea: s.serviceArea,
+              rating: s.rating,
+              deliveryType: 'free' as const,
+              deliveryFee: 0,
+              imageUrl: s.mediaUris?.[0] || s.imageUrl,
+              mediaUris: s.mediaUris,
+              videoUri: s.videoUri,
+              description: `${s.description} • ${s.availabilityLabel}`,
+            }))
+        : [];
+    const sourceItems = marketMode === 'services' ? [...mappedServices, ...products] : products;
+    const base = sourceItems.filter((p) => {
       if (!allowedSet.has(p.category)) return false;
       if (category !== 'All' && p.category !== category) return false;
       if (areaFilter !== 'All' && p.shopArea !== areaFilter) return false;
@@ -142,6 +167,7 @@ export const ShopScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     return base;
   }, [
     products,
+    services,
     marketMode,
     query,
     category,

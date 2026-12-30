@@ -24,6 +24,8 @@ import {
   ROLE_META,
   UNIT_TYPES,
 } from '../data/mockData';
+import { AddListingWizard } from '../components/AddListingWizard';
+import { mockAdapter } from '../services/mockAdapter';
 import { useNexa } from '../store/NexaStore';
 import { formatKES, Radii, Spacing } from '../theme';
 import {
@@ -79,46 +81,40 @@ export const ProfileScreen: React.FC = () => {
     toggleDataSaver,
     activatedRoles,
     activateRole,
+    userSettings,
+    updateUserSettings,
   } = useNexa();
 
   const isScout = role === 'scout';
   const isHost = role === 'host';
   const isAirbnb = role === 'airbnb_host';
   const isMerchant = role === 'merchant';
-  const isCreator = isScout || isHost || isAirbnb || isMerchant;
+  const isFundi = role === 'fundi_crew';
+  const isCreator = isScout || isHost || isAirbnb || isMerchant || isFundi;
   const meta = ROLE_META[role];
 
   const [pinDrafts, setPinDrafts] = useState<Record<string, string>>({});
+  const [showWizard, setShowWizard] = useState(false);
   const [showAddListing, setShowAddListing] = useState(false);
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [settingsQuery, setSettingsQuery] = useState('');
 
-  // Editable profile fields (dedicated Edit Profile page)
-  const [username, setUsername] = useState(
-    userName.toLowerCase().replace(/\s+/g, '') || 'nexauser'
-  );
+  // Read persisted profile, notification & privacy fields directly from UserSettings
+  const { username, bio, homeArea, avatarUri, bannerUri, bannerPresetId } = userSettings.account;
+  const { bookings: pushBookings, chats: pushChats, offers: pushOffers } = userSettings.notifications;
+  const { privateProfile, allowMessagesFrom: allowMsgRequests } = userSettings.privacy;
+
+  // Ephemeral modal drafts (committed to UserSettings on Save)
   const [usernameDraft, setUsernameDraft] = useState(username);
   const [nameDraft, setNameDraft] = useState(userName);
   const [phoneDraft, setPhoneDraft] = useState(userPhone);
-  const [bio, setBio] = useState('Finding real homes & trusted local deals in Nairobi.');
   const [bioDraft, setBioDraft] = useState(bio);
-  const [homeArea, setHomeArea] = useState<BroadArea>('Githurai 44');
-  const [areaDraft, setAreaDraft] = useState<BroadArea>('Githurai 44');
-  const [avatarUri, setAvatarUri] = useState<string | null>(null);
-  const [avatarDraft, setAvatarDraft] = useState<string | null>(null);
-  const [bannerUri, setBannerUri] = useState<string | null>(null);
-  const [bannerDraft, setBannerDraft] = useState<string | null>(null);
-  const [bannerPresetId, setBannerPresetId] = useState<string>('violet_teal');
-  const [bannerPresetDraft, setBannerPresetDraft] = useState<string>('violet_teal');
-
-  // Privacy & Notification toggles (Instagram / Facebook / X / Snapchat)
-  const [pushBookings, setPushBookings] = useState(true);
-  const [pushChats, setPushChats] = useState(true);
-  const [pushOffers, setPushOffers] = useState(false);
-  const [privateProfile, setPrivateProfile] = useState(false);
-  const [allowMsgRequests, setAllowMsgRequests] = useState<'Everyone' | 'Verified Only'>('Verified Only');
+  const [areaDraft, setAreaDraft] = useState<BroadArea>(homeArea);
+  const [avatarDraft, setAvatarDraft] = useState<string | null>(avatarUri);
+  const [bannerDraft, setBannerDraft] = useState<string | null>(bannerUri);
+  const [bannerPresetDraft, setBannerPresetDraft] = useState<string>(bannerPresetId);
 
   // Active profile content tab
   const [activeTab, setActiveTab] = useState<ProfileTab>(isCreator ? 'posted' : 'saved');
@@ -196,15 +192,19 @@ export const ProfileScreen: React.FC = () => {
   };
 
   const handleSaveProfile = () => {
-    if (nameDraft.trim()) setUserName(nameDraft.trim());
     const cleanUser = usernameDraft.trim().toLowerCase().replace(/[^a-z0-9._]/g, '');
-    if (cleanUser) setUsername(cleanUser);
-    if (phoneDraft.trim()) setUserPhone(phoneDraft.trim());
-    setBio(bioDraft.trim());
-    setHomeArea(areaDraft);
-    setAvatarUri(avatarDraft);
-    setBannerUri(bannerDraft);
-    setBannerPresetId(bannerPresetDraft);
+    updateUserSettings({
+      account: {
+        name: nameDraft.trim() || userName,
+        phone: phoneDraft.trim() || userPhone,
+        username: cleanUser || username,
+        bio: bioDraft.trim(),
+        homeArea: areaDraft,
+        avatarUri: avatarDraft,
+        bannerUri: bannerDraft,
+        bannerPresetId: bannerPresetDraft,
+      },
+    });
     setShowEditProfileModal(false);
   };
 
@@ -307,7 +307,7 @@ export const ProfileScreen: React.FC = () => {
     setProdTitle('');
   };
 
-  const roles: UserRole[] = ['seeker', 'scout', 'merchant', 'host', 'airbnb_host'];
+  const roles: UserRole[] = ['seeker', 'scout', 'merchant', 'fundi_crew', 'host', 'airbnb_host'];
   const isDark = palette.mode === 'dark';
   const bgGradient: readonly [string, string, string] = [palette.bg, palette.bg, palette.bg];
   const selectedPreset =
@@ -620,7 +620,7 @@ export const ProfileScreen: React.FC = () => {
                           onPress={() => {
                             const idx = roles.indexOf(role);
                             const next = roles[(idx + 1) % roles.length];
-                            setRole(next);
+                            activateRole(next);
                           }}
                         >
                           <View style={styles.settingLeft}>
@@ -697,7 +697,7 @@ export const ProfileScreen: React.FC = () => {
                           </View>
                           <Switch
                             value={pushBookings}
-                            onValueChange={setPushBookings}
+                            onValueChange={(v) => updateUserSettings({ notifications: { bookings: v } })}
                             trackColor={{ false: palette.borderStrong, true: profileAccent }}
                           />
                         </View>
@@ -713,7 +713,7 @@ export const ProfileScreen: React.FC = () => {
                           </View>
                           <Switch
                             value={pushChats}
-                            onValueChange={setPushChats}
+                            onValueChange={(v) => updateUserSettings({ notifications: { chats: v } })}
                             trackColor={{ false: palette.borderStrong, true: profileAccent }}
                           />
                         </View>
@@ -724,12 +724,12 @@ export const ProfileScreen: React.FC = () => {
                           <View style={styles.settingLeft}>
                             <Ionicons name="pricetag-outline" size={19} color={palette.textSecondary} />
                             <Text style={[styles.settingTitle, { color: palette.text }]}>
-                              Offers & Deal Alerts
+                              Offers & Deal Alerts{!mockAdapter.notifications.isOsPushConnected ? ' (saved on phone)' : ''}
                             </Text>
                           </View>
                           <Switch
                             value={pushOffers}
-                            onValueChange={setPushOffers}
+                            onValueChange={(v) => updateUserSettings({ notifications: { offers: v } })}
                             trackColor={{ false: palette.borderStrong, true: profileAccent }}
                           />
                         </View>
@@ -799,7 +799,7 @@ export const ProfileScreen: React.FC = () => {
                           </View>
                           <Switch
                             value={privateProfile}
-                            onValueChange={setPrivateProfile}
+                            onValueChange={(v) => updateUserSettings({ privacy: { privateProfile: v } })}
                             trackColor={{ false: palette.borderStrong, true: profileAccent }}
                           />
                         </View>
@@ -809,9 +809,12 @@ export const ProfileScreen: React.FC = () => {
                         <TouchableOpacity
                           style={[styles.settingRow, { borderTopColor: palette.border }]}
                           onPress={() =>
-                            setAllowMsgRequests((prev) =>
-                              prev === 'Everyone' ? 'Verified Only' : 'Everyone'
-                            )
+                            updateUserSettings({
+                              privacy: {
+                                allowMessagesFrom:
+                                  allowMsgRequests === 'Everyone' ? 'Verified Only' : 'Everyone',
+                              },
+                            })
                           }
                         >
                           <View style={styles.settingLeft}>
@@ -1126,7 +1129,7 @@ export const ProfileScreen: React.FC = () => {
                     { backgroundColor: palette.primary },
                   ]}
                   onPress={() =>
-                    isMerchant ? setShowAddProduct(true) : setShowAddListing(true)
+                    setShowWizard(true)
                   }
                 >
                   <Ionicons name="add" size={20} color={palette.primaryFg} />
@@ -1154,7 +1157,7 @@ export const ProfileScreen: React.FC = () => {
                     borderColor: active ? profileAccent : palette.borderStrong,
                   },
                 ]}
-                onPress={() => setRole(r)}
+                onPress={() => activateRole(r)}
               >
                 <Text
                   style={[
@@ -1210,7 +1213,7 @@ export const ProfileScreen: React.FC = () => {
           <View style={{ marginBottom: Spacing.md }}>
             <TouchableOpacity
               style={[styles.primaryBtn, { backgroundColor: palette.primary, marginBottom: Spacing.md }]}
-              onPress={() => setShowAddListing(true)}
+              onPress={() => setShowWizard(true)}
             >
               <Ionicons name={isAirbnb ? 'bed-outline' : 'add-circle-outline'} size={18} color={palette.primaryFg} />
               <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
@@ -1854,7 +1857,8 @@ export const ProfileScreen: React.FC = () => {
         </Modal>
 
         {/* Add Listing Modal */}
-        <Modal visible={showAddListing} animationType="slide" transparent>
+        <AddListingWizard visible={showWizard} onClose={() => setShowWizard(false)} />
+      <Modal visible={showAddListing} animationType="slide" transparent>
           <View style={[styles.modalBackdrop, { backgroundColor: palette.overlay }]}>
             <View style={[styles.modalSheet, { backgroundColor: palette.bg }]}>
               <ScrollView>

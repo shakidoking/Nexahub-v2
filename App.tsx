@@ -10,7 +10,7 @@ import { OnboardingFlow } from './src/screens/OnboardingFlow';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { ShopScreen } from './src/screens/ShopScreen';
 import { NexaProvider, useNexa } from './src/store/NexaStore';
-import { Radii, Spacing } from './src/theme';
+import { getSurfaces, Radii, Spacing } from './src/theme';
 import { MainTab } from './src/types';
 
 const TABS: {
@@ -87,13 +87,7 @@ const AppShell: React.FC = () => {
       {/* Floating Bottom Navigation Pill */}
       <View pointerEvents="box-none" style={styles.floatingNavOuter}>
         <View
-          style={[
-            styles.floatingNavPill,
-            {
-              backgroundColor: palette.navBg,
-              borderColor: palette.navBorder,
-            },
-          ]}
+          style={[styles.floatingNavPill, getSurfaces(palette).glass]}
         >
           {TABS.map((t) => {
             const active = tab === t.key;
@@ -153,14 +147,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     width: '100%',
     borderRadius: Radii.pill,
-    borderWidth: 1,
     paddingVertical: 6,
     paddingHorizontal: 6,
-    shadowColor: '#000',
-    shadowOpacity: 0.14,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 10,
   },
   tabItem: {
     flex: 1,

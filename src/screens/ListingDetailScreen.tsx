@@ -22,6 +22,7 @@ import {
   getDefaultDateMMDDYYYY,
   TIME_OF_DAY_SLOTS,
 } from '../components/DateTimeSlotPicker';
+import { mockAdapter } from '../services/mockAdapter';
 import { useNexa } from '../store/NexaStore';
 import { formatKES, Radii, Spacing } from '../theme';
 import { HomeListing } from '../types';
@@ -92,7 +93,9 @@ export const ListingDetailScreen: React.FC<Props> = ({
   const following = followingIds.includes(listing.ownerId);
   const flagged = flaggedIds.includes(listing.id);
   const depositHidden =
-    !isAirbnb && listing.rentVisibility === 'location_and_rent' && !unlocked;
+    !isAirbnb &&
+    (listing.rentVisibility === 'location_and_rent' || !!listing.hideDeposit) &&
+    !unlocked;
 
   const primaryUnit = listing.units[0];
   const rentAmount = isAirbnb
@@ -500,14 +503,15 @@ export const ListingDetailScreen: React.FC<Props> = ({
           </View>
 
           {showBookingInput && (() => {
-            const rawTotalFee = isAirbnb ? rentAmount + depositAmount : listing.viewingFee;
-            const unlockCredit =
-              !isAirbnb && unlocked && listing.unlockFee > 0
-                ? Math.min(listing.unlockFee, rawTotalFee)
-                : 0;
-            const totalFee = Math.max(0, rawTotalFee - unlockCredit);
-            const holdNow = isAirbnb ? Math.round(totalFee * 0.1) : Math.min(100, totalFee);
-            const balanceLater = Math.max(0, totalFee - holdNow);
+            const { rawTotalFee, unlockCredit, totalFee, holdAmount: holdNow, balanceDue: balanceLater } =
+              mockAdapter.booking.computeFeeQuote({
+                kind: listing.kind,
+                viewingFee: listing.viewingFee,
+                nightlyRate: rentAmount,
+                cleaningFee: depositAmount,
+                unlockFee: listing.unlockFee,
+                unlockPaid: unlocked,
+              });
             return (
               <View style={{ marginBottom: Spacing.md, gap: 10 }}>
                 <DateTimeSlotPicker
@@ -590,8 +594,14 @@ export const ListingDetailScreen: React.FC<Props> = ({
               <Text style={styles.primaryCtaText}>
                 {showBookingInput
                   ? (() => {
-                      const totalFee = isAirbnb ? rentAmount + depositAmount : listing.viewingFee;
-                      const holdNow = isAirbnb ? Math.round(totalFee * 0.1) : Math.min(100, totalFee);
+                      const { holdAmount: holdNow } = mockAdapter.booking.computeFeeQuote({
+                        kind: listing.kind,
+                        viewingFee: listing.viewingFee,
+                        nightlyRate: rentAmount,
+                        cleaningFee: depositAmount,
+                        unlockFee: listing.unlockFee,
+                        unlockPaid: unlocked,
+                      });
                       return `Pay ${formatKES(holdNow)} Hold & Open Chat`;
                     })()
                   : isAirbnb

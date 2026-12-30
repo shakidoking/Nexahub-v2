@@ -4,7 +4,10 @@ import {
   ChatThread,
   EscrowBooking,
   HomeListing,
+  LandmarkCategory,
   ListingStatus,
+  Offer,
+  Place,
   Product,
   ServiceListing,
   UnitType,
@@ -22,11 +25,24 @@ export interface SearchFilters {
   query?: string;
   area?: BroadArea | 'All';
   unitType?: UnitType | 'All';
+  landmark?: LandmarkCategory | 'All';
+  topTab?: 'for_you' | 'airbnbs' | 'following';
+  followingIds?: string[];
   minRent?: number | null;
   maxRent?: number | null;
   freshOnly?: boolean;
   verifiedVisitOnly?: boolean;
 }
+
+export interface BookingFeeQuote {
+  rawTotalFee: number;
+  unlockCredit: number;
+  totalFee: number;
+  holdAmount: number;
+  balanceDue: number;
+}
+
+const KENYA_PHONE_REGEX = /(?:\+?254|0)[17]\d{2}[\s-]?\d{3}[\s-]?\d{3}/g;
 
 export interface NexaDataAdapter {
   mode: 'mock';
@@ -55,8 +71,28 @@ export interface NexaDataAdapter {
   chat: {
     isPermittedPair: (myRole: UserRole, otherRole: UserRole) => boolean;
     formatThreadTitle: (name: string, role: UserRole) => string;
+    maskPhoneNumbers: (text: string) => { text: string; masked: boolean };
   };
   booking: {
+    rules: {
+      locationUnlockMin: number;
+      locationUnlockMax: number;
+      maxViewingHold: number;
+      airbnbHoldRate: number;
+      scoutReplyWindowHours: number;
+      flagsToPause: number;
+      flagRefundRatio: number;
+      phoneMaskedInChat: true;
+      demoWalletStartBalance: number;
+    };
+    computeFeeQuote: (input: {
+      kind: HomeListing['kind'];
+      viewingFee: number;
+      nightlyRate?: number;
+      cleaningFee?: number;
+      unlockFee: number;
+      unlockPaid: boolean;
+    }) => BookingFeeQuote;
     labelForStage: (stage: EscrowBooking['stageStatus']) => string;
   };
   notifications: {
@@ -68,8 +104,13 @@ export interface NexaDataAdapter {
   services: {
     modelType: 'service';
   };
+  places: {
+    matchExistingPlace: (places: Place[], plotNumber: string, broadArea: BroadArea, buildingName?: string) => Place | null;
+    mergeListingsToPlaces: (listings: HomeListing[]) => { places: Place[]; offers: Offer[] };
+  };
   settings: {
     persistedToBackend: false;
+    persistedOnDevice: true;
   };
 }
 
@@ -80,6 +121,18 @@ const ROLE_DISPLAY: Record<UserRole, string> = {
   fundi_crew: 'Fundi',
   host: 'Landlord',
   airbnb_host: 'Airbnb Host',
+};
+
+const BOOKING_RULES: NexaDataAdapter['booking']['rules'] = {
+  locationUnlockMin: 100,
+  locationUnlockMax: 200,
+  maxViewingHold: 100,
+  airbnbHoldRate: 0.1,
+  scoutReplyWindowHours: 2,
+  flagsToPause: 2,
+  flagRefundRatio: 0.5,
+  phoneMaskedInChat: true,
+  demoWalletStartBalance: 50000,
 };
 
 export const mockAdapter: NexaDataAdapter = {
@@ -94,10 +147,26 @@ export const mockAdapter: NexaDataAdapter = {
   },
   search: {
     filterAndRank: (listings, filters, prefs) => {
-      // 1. Apply hard filters first (never outranked by paid promos or higher rent)
+      // 1. Apply ALL hard filters first (single source of truth; no screen-side pre-filters)
       const q = (filters.query || '').trim().toLowerCase();
       const matched = listings.filter((l) => {
         if (l.availability === 'paused' || l.status === 'draft' || l.status === 'rejected') {
+          return false;
+        }
+        if (filters.topTab === 'airbnbs' && l.kind !== 'airbnb') {
+          return false;
+        }
+        if (
+          filters.topTab === 'following' &&
+          !(filters.followingIds || []).includes(l.ownerId)
+        ) {
+          return false;
+        }
+        if (
+          filters.landmark &&
+          filters.landmark !== 'All' &&
+          !l.landmarks.some((lm) => lm.category === filters.landmark)
+        ) {
           return false;
         }
         if (filters.area && filters.area !== 'All' && l.broadArea !== filters.area) {
@@ -199,8 +268,34 @@ export const mockAdapter: NexaDataAdapter = {
     // Enforce marketplace rule: seeker-to-seeker chat is not permitted
     isPermittedPair: (myRole, otherRole) => !(myRole === 'seeker' && otherRole === 'seeker'),
     formatThreadTitle: (name, role) => `${name} — ${ROLE_DISPLAY[role]}`,
+    maskPhoneNumbers: (raw) => {
+      const hasPhone = KENYA_PHONE_REGEX.test(raw);
+      KENYA_PHONE_REGEX.lastIndex = 0;
+      if (!hasPhone) return { text: raw, masked: false };
+      return {
+        text: raw.replace(KENYA_PHONE_REGEX, '[number hidden — stay on Nexa Hub]'),
+        masked: true,
+      };
+    },
   },
   booking: {
+    rules: BOOKING_RULES,
+    computeFeeQuote: ({ kind, viewingFee, nightlyRate, cleaningFee, unlockFee, unlockPaid }) => {
+      const isAirbnb = kind === 'airbnb';
+      const rawTotalFee = isAirbnb
+        ? (nightlyRate || 0) + (cleaningFee || 0)
+        : viewingFee;
+      const unlockCredit =
+        !isAirbnb && unlockPaid && unlockFee > 0
+          ? Math.min(unlockFee, rawTotalFee)
+          : 0;
+      const totalFee = Math.max(0, rawTotalFee - unlockCredit);
+      const holdAmount = isAirbnb
+        ? Math.round(totalFee * BOOKING_RULES.airbnbHoldRate)
+        : Math.min(BOOKING_RULES.maxViewingHold, totalFee);
+      const balanceDue = Math.max(0, totalFee - holdAmount);
+      return { rawTotalFee, unlockCredit, totalFee, holdAmount, balanceDue };
+    },
     labelForStage: (stage) => {
       switch (stage) {
         case 'pending_hold':
@@ -235,8 +330,88 @@ export const mockAdapter: NexaDataAdapter = {
   services: {
     modelType: 'service',
   },
+  places: {
+    matchExistingPlace: (places, plotNumber, broadArea, buildingName) => {
+      const normPlot = plotNumber.trim().toLowerCase();
+      const normName = (buildingName || '').trim().toLowerCase();
+      if (!normPlot && !normName) return null;
+      return (
+        places.find((p) => {
+          if (p.broadArea !== broadArea) return false;
+          if (normPlot && p.plotNumber.trim().toLowerCase() === normPlot) return true;
+          if (normName && p.buildingName.trim().toLowerCase() === normName) return true;
+          return false;
+        }) ?? null
+      );
+    },
+    mergeListingsToPlaces: (listings) => {
+      const placeMap = new Map<string, Place>();
+      const offers: Offer[] = [];
+      for (const l of listings) {
+        const key = `${l.broadArea.toLowerCase()}::${l.plotNumber.trim().toLowerCase() || l.buildingName.trim().toLowerCase()}`;
+        let place = placeMap.get(key);
+        if (!place) {
+          place = {
+            id: `place-${l.id}`,
+            buildingName: l.buildingName,
+            plotNumber: l.plotNumber,
+            broadArea: l.broadArea,
+            landmarks: l.landmarks,
+            exactAddress: l.exactAddress,
+            gpsLabel: l.gpsLabel,
+            amenities: l.amenities,
+            imageUrl: l.imageUrl,
+            mediaUris: l.mediaUris,
+          };
+          placeMap.set(key, place);
+        }
+        if (l.kind === 'airbnb') {
+          offers.push({
+            id: `offer-${l.id}`,
+            placeId: place.id,
+            kind: 'stay',
+            postedByRole: 'airbnb_host',
+            ownerId: l.ownerId,
+            ownerName: l.ownerName,
+            ownerHandle: l.ownerHandle,
+            verified: l.verified,
+            unitType: l.units[0]?.type || 'Bedsitter',
+            maxGuests: l.maxGuests || 2,
+            nightlyRate: l.nightlyRate || 0,
+            cleaningFee: l.cleaningFee || 0,
+            availableDates: l.availableDates,
+            guestRules: l.guestRules,
+            cancellationTerms: l.cancellationTerms,
+            availability: l.availability,
+            status: l.status || 'live',
+          });
+        } else {
+          offers.push({
+            id: `offer-${l.id}`,
+            placeId: place.id,
+            kind: 'rent',
+            postedByRole: l.postedByRole === 'host' ? 'host' : 'scout',
+            ownerId: l.ownerId,
+            ownerName: l.ownerName,
+            ownerHandle: l.ownerHandle,
+            verified: l.verified,
+            units: l.units,
+            unlockFee: l.unlockFee,
+            rentVisibility: l.rentVisibility,
+            viewingFee: l.viewingFee,
+            privateCaretakerPhone: l.privateCaretakerPhone,
+            permissionAttested: l.permissionAttested,
+            availability: l.availability,
+            status: l.status || 'live',
+          });
+        }
+      }
+      return { places: Array.from(placeMap.values()), offers };
+    },
+  },
   settings: {
     persistedToBackend: false,
+    persistedOnDevice: true,
   },
 };
 

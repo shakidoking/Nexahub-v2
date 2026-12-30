@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   INITIAL_COMMUNITIES,
   INITIAL_LISTINGS,
@@ -15,12 +16,15 @@ import {
   ChatThread,
   EscrowBooking,
   HomeListing,
+  Offer,
   PaidCommunity,
+  Place,
   Product,
   ServiceListing,
   ShopOrder,
   UserPreferences,
   UserRole,
+  UserSettings,
 } from '../types';
 
 export type OnboardingStage =
@@ -39,7 +43,49 @@ export interface RoleDetails {
   idNumber: string;
 }
 
-const KENYA_PHONE_REGEX = /(?:\+?254|0)[17]\d{2}[\s-]?\d{3}[\s-]?\d{3}/g;
+const STORAGE_KEY = 'nexahub.settings.v1';
+
+const DEFAULT_USER_SETTINGS: UserSettings = {
+  account: {
+    name: 'Dave',
+    phone: '+254 712 345 678',
+    username: 'dave',
+    bio: 'Finding real homes & trusted local deals in Nairobi.',
+    avatarUri: null,
+    bannerUri: null,
+    bannerPresetId: 'violet_teal',
+    homeArea: 'Githurai 44',
+    activeRole: 'seeker',
+  },
+  wallet: {
+    balance: mockAdapter.booking.rules.demoWalletStartBalance,
+    payoutDestination: 'M-Pesa',
+  },
+  preferences: {
+    preferredAreas: ['Githurai 44', 'Ruaraka'],
+    minRent: null,
+    maxRent: 15000,
+    preferredUnit: 'All',
+    moveInTiming: 'This Month',
+  },
+  appearance: {
+    themeMode: 'light',
+    texture: 'default',
+  },
+  notifications: {
+    bookings: true,
+    chats: true,
+    offers: false,
+  },
+  privacy: {
+    privateProfile: false,
+    allowMessagesFrom: 'Verified Only',
+    blockedIds: [],
+  },
+  device: {
+    dataSaver: false,
+  },
+};
 
 const randomPin = () => String(Math.floor(1000 + Math.random() * 9000));
 
@@ -48,6 +94,19 @@ interface NexaContextValue {
   themeMode: ThemeMode;
   palette: Palette;
   toggleTheme: () => void;
+
+  // Unified persisted settings model
+  userSettings: UserSettings;
+  updateUserSettings: (patch: {
+    account?: Partial<UserSettings['account']>;
+    wallet?: Partial<UserSettings['wallet']>;
+    preferences?: Partial<UserSettings['preferences']>;
+    appearance?: Partial<UserSettings['appearance']>;
+    notifications?: Partial<UserSettings['notifications']>;
+    privacy?: Partial<UserSettings['privacy']>;
+    device?: Partial<UserSettings['device']>;
+  }) => void;
+  isHydrated: boolean;
 
   // Onboarding & session
   stage: OnboardingStage;
@@ -83,6 +142,8 @@ interface NexaContextValue {
 
   // Data
   listings: HomeListing[];
+  places: Place[];
+  offers: Offer[];
   products: Product[];
   services: ServiceListing[];
   addService: (service: Omit<ServiceListing, 'id' | 'rating'>) => { ok: boolean; message: string };
@@ -159,42 +220,106 @@ interface NexaContextValue {
 const NexaContext = createContext<NexaContextValue | null>(null);
 
 export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Default to LIGHT mode per Dave's preference
-  const [themeMode, setThemeMode] = useState<ThemeMode>('light');
-  const palette = useMemo(() => getPalette(themeMode), [themeMode]);
-  const toggleTheme = () => setThemeMode((m) => (m === 'light' ? 'dark' : 'light'));
-
+  // Single source of truth for all user settings, theme, role, wallet, prefs & toggles
+  const [userSettings, setUserSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
+  const [isHydrated, setIsHydrated] = useState(false);
   const [stage, setStage] = useState<OnboardingStage>('welcome');
   const [isGuest, setIsGuest] = useState(false);
+  const [activatedRoles, setActivatedRoles] = useState<UserRole[]>(['seeker']);
   const [guestPrompt, setGuestPrompt] = useState<{ visible: boolean; actionLabel: string }>({
     visible: false,
     actionLabel: 'continue',
   });
   const [pendingGuestCallback, setPendingGuestCallback] = useState<(() => void) | null>(null);
-  const [dataSaver, setDataSaver] = useState(false);
-  const toggleDataSaver = () => setDataSaver((v) => !v);
-  const [userPrefs, setUserPrefs] = useState<UserPreferences>({
-    preferredAreas: ['Githurai 44', 'Ruaraka'],
-    minRent: null,
-    maxRent: 15000,
-    preferredUnit: 'All',
-    moveInTiming: 'This Month',
-  });
-  const updateUserPrefs = (patch: Partial<UserPreferences>) =>
-    setUserPrefs((prev) => ({ ...prev, ...patch }));
-  const resetUserPrefs = () =>
-    setUserPrefs({
-      preferredAreas: [],
-      minRent: null,
-      maxRent: null,
-      preferredUnit: 'All',
-      moveInTiming: 'Flexible',
+
+  const updateUserSettings: NexaContextValue['updateUserSettings'] = (patch) => {
+    setUserSettings((prev) => ({
+      account: patch.account ? { ...prev.account, ...patch.account } : prev.account,
+      wallet: patch.wallet ? { ...prev.wallet, ...patch.wallet } : prev.wallet,
+      preferences: patch.preferences ? { ...prev.preferences, ...patch.preferences } : prev.preferences,
+      appearance: patch.appearance ? { ...prev.appearance, ...patch.appearance } : prev.appearance,
+      notifications: patch.notifications ? { ...prev.notifications, ...patch.notifications } : prev.notifications,
+      privacy: patch.privacy ? { ...prev.privacy, ...patch.privacy } : prev.privacy,
+      device: patch.device ? { ...prev.device, ...patch.device } : prev.device,
+    }));
+  };
+
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((raw) => {
+        if (!alive || !raw) return;
+        const parsed = JSON.parse(raw) as {
+          userSettings?: Partial<UserSettings>;
+          stage?: OnboardingStage;
+          isGuest?: boolean;
+          activatedRoles?: UserRole[];
+        };
+        if (parsed.userSettings) {
+          setUserSettings((prev) => ({
+            account: { ...prev.account, ...parsed.userSettings?.account },
+            wallet: { ...prev.wallet, ...parsed.userSettings?.wallet },
+            preferences: { ...prev.preferences, ...parsed.userSettings?.preferences },
+            appearance: { ...prev.appearance, ...parsed.userSettings?.appearance },
+            notifications: { ...prev.notifications, ...parsed.userSettings?.notifications },
+            privacy: { ...prev.privacy, ...parsed.userSettings?.privacy },
+            device: { ...prev.device, ...parsed.userSettings?.device },
+          }));
+        }
+        if (parsed.stage) setStage(parsed.stage);
+        if (typeof parsed.isGuest === 'boolean') setIsGuest(parsed.isGuest);
+        if (Array.isArray(parsed.activatedRoles) && parsed.activatedRoles.length > 0) {
+          setActivatedRoles(parsed.activatedRoles);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setIsHydrated(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    AsyncStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ userSettings, stage, isGuest, activatedRoles })
+    ).catch(() => {});
+  }, [isHydrated, userSettings, stage, isGuest, activatedRoles]);
+
+  const themeMode = userSettings.appearance.themeMode;
+  const palette = useMemo(() => getPalette(themeMode), [themeMode]);
+  const toggleTheme = () =>
+    updateUserSettings({
+      appearance: { themeMode: themeMode === 'light' ? 'dark' : 'light' },
     });
 
-  const [userName, setUserName] = useState('Dave');
-  const [userPhone, setUserPhone] = useState('+254 712 345 678');
-  const [role, setRole] = useState<UserRole>('seeker');
-  const [activatedRoles, setActivatedRoles] = useState<UserRole[]>(['seeker']);
+  const dataSaver = userSettings.device.dataSaver;
+  const toggleDataSaver = () =>
+    updateUserSettings({ device: { dataSaver: !dataSaver } });
+
+  const userPrefs = userSettings.preferences;
+  const updateUserPrefs = (patch: Partial<UserPreferences>) =>
+    updateUserSettings({ preferences: patch });
+  const resetUserPrefs = () =>
+    updateUserSettings({
+      preferences: {
+        preferredAreas: [],
+        minRent: null,
+        maxRent: null,
+        preferredUnit: 'All',
+        moveInTiming: 'Flexible',
+      },
+    });
+
+  const userName = userSettings.account.name;
+  const setUserName = (name: string) => updateUserSettings({ account: { name } });
+  const userPhone = userSettings.account.phone;
+  const setUserPhone = (phone: string) => updateUserSettings({ account: { phone } });
+  const role = userSettings.account.activeRole;
+  const setRole = (activeRole: UserRole) => updateUserSettings({ account: { activeRole } });
   const activateRole = (r: UserRole) => {
     setActivatedRoles((prev) => mockAdapter.profile.activateRole(prev, r));
     setRole(r);
@@ -205,12 +330,20 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     locationDetail: '',
     idNumber: '',
   });
-  const [preferredAreas, setPreferredAreas] = useState<BroadArea[]>(['Githurai 44', 'Ruaraka']);
-  const [payoutDestination, setPayoutDestination] = useState<'M-Pesa' | 'Nexa Wallet'>('M-Pesa');
-  const [walletBalance, setWalletBalance] = useState(50000);
+  const preferredAreas = userSettings.preferences.preferredAreas;
+  const payoutDestination = userSettings.wallet.payoutDestination;
+  const setPayoutDestination = (dest: 'M-Pesa' | 'Nexa Wallet') =>
+    updateUserSettings({ wallet: { payoutDestination: dest } });
+  const walletBalance = userSettings.wallet.balance;
+  const setWalletBalance = (updater: (b: number) => number) =>
+    setUserSettings((prev) => ({
+      ...prev,
+      wallet: { ...prev.wallet, balance: updater(prev.wallet.balance) },
+    }));
   const [scoutListingsCount, setScoutListingsCount] = useState(18);
 
   const [listings, setListings] = useState<HomeListing[]>(INITIAL_LISTINGS);
+  const { places, offers } = useMemo(() => mockAdapter.places.mergeListingsToPlaces(listings), [listings]);
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [services, setServices] = useState<ServiceListing[]>([
     {
@@ -301,9 +434,11 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const togglePreferredArea = (area: BroadArea) => {
-    setPreferredAreas((prev) =>
-      prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area]
-    );
+    setUserSettings((prev) => {
+      const areas = prev.preferences.preferredAreas;
+      const next = areas.includes(area) ? areas.filter((a) => a !== area) : [...areas, area];
+      return { ...prev, preferences: { ...prev.preferences, preferredAreas: next } };
+    });
   };
 
   const toggleStar = (listingId: string) => {
@@ -366,10 +501,10 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const target = listings.find((l) => l.id === listingId);
     if (!target) return { paused: false, refunded: 0 };
     const nextFlags = target.flagCount + 1;
-    const shouldPause = nextFlags >= 2;
+    const shouldPause = nextFlags >= mockAdapter.booking.rules.flagsToPause;
     const refunded =
       shouldPause && target.unlockFee > 0 && unlockedIds.includes(listingId)
-        ? Math.round(target.unlockFee * 0.5)
+        ? Math.round(target.unlockFee * mockAdapter.booking.rules.flagRefundRatio)
         : 0;
     setFlaggedIds((prev) => [...prev, listingId]);
     setListings((prev) =>
@@ -444,18 +579,14 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const target = listings.find((l) => l.id === listingId);
     if (!target) return { ok: false, message: 'Listing not found.' };
     const isAirbnb = target.kind === 'airbnb';
-    const rawTotalFee = isAirbnb
-      ? (target.nightlyRate || 0) + (target.cleaningFee || 0)
-      : target.viewingFee;
-    const unlockCredit =
-      !isAirbnb && unlockedIds.includes(listingId) && target.unlockFee > 0
-        ? Math.min(target.unlockFee, rawTotalFee)
-        : 0;
-    const totalFee = Math.max(0, rawTotalFee - unlockCredit);
-    const holdAmount = isAirbnb
-      ? Math.round(totalFee * 0.1)
-      : Math.min(100, totalFee);
-    const balanceDue = Math.max(0, totalFee - holdAmount);
+    const { unlockCredit, totalFee, holdAmount, balanceDue } = mockAdapter.booking.computeFeeQuote({
+      kind: target.kind,
+      viewingFee: target.viewingFee,
+      nightlyRate: target.nightlyRate,
+      cleaningFee: target.cleaningFee,
+      unlockFee: target.unlockFee,
+      unlockPaid: unlockedIds.includes(listingId),
+    });
 
     if (holdAmount > walletBalance) {
       return { ok: false, message: 'Insufficient Nexa Wallet balance for commitment hold.' };
@@ -472,7 +603,9 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const pin = randomPin();
     const bookingId = `bk-${Date.now()}`;
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const replyDeadlineAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const replyDeadlineAt = new Date(
+      Date.now() + mockAdapter.booking.rules.scoutReplyWindowHours * 60 * 60 * 1000
+    ).toISOString();
 
     const booking: EscrowBooking = {
       id: bookingId,
@@ -885,8 +1018,7 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const sendChatMessage = (threadId: string, rawText: string) => {
     const trimmed = rawText.trim();
     if (!trimmed) return { masked: false };
-    const hasPhone = KENYA_PHONE_REGEX.test(trimmed);
-    const sanitized = trimmed.replace(KENYA_PHONE_REGEX, '[number hidden]');
+    const { text: sanitized, masked: hasPhone } = mockAdapter.chat.maskPhoneNumbers(trimmed);
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     setThreads((prev) =>
@@ -917,6 +1049,14 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const openOrFindThread: NexaContextValue['openOrFindThread'] = (opts) => {
+    if (!mockAdapter.chat.isPermittedPair(role, opts.counterpartRole)) {
+      pushNotification(
+        'system',
+        'Chat Restricted',
+        'Seeker-to-seeker chat is not available inside Nexa Hub.'
+      );
+      return '';
+    }
     const existing = threads.find(
       (t) => t.channel === opts.channel && t.title === opts.title
     );
@@ -947,12 +1087,43 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const addListing: NexaContextValue['addListing'] = (incoming) => {
+    const draftCheck = mockAdapter.listings.canSubmitDraft({
+      buildingName: incoming.buildingName,
+      broadArea: incoming.broadArea,
+      unitsCount: incoming.units.length,
+    });
+    if (!draftCheck.ok) {
+      return { ok: false, message: draftCheck.error || 'Complete listing details before submitting.' };
+    }
     const normalizedPlot = incoming.plotNumber.trim().toLowerCase();
     const existing = listings.find(
       (l) =>
         l.plotNumber.trim().toLowerCase() === normalizedPlot &&
         l.broadArea === incoming.broadArea
     );
+    if (existing && incoming.kind === 'airbnb' && existing.kind !== 'airbnb') {
+      // Attach Stay offer to the same Place instead of rejecting as duplicate
+      setListings((prev) =>
+        prev.map((l) =>
+          l.id === existing.id
+            ? {
+                ...l,
+                nightlyRate: incoming.nightlyRate,
+                cleaningFee: incoming.cleaningFee,
+                maxGuests: incoming.maxGuests,
+                availableDates: incoming.availableDates,
+                guestRules: incoming.guestRules,
+                lastHeartbeatDaysAgo: 0,
+              }
+            : l
+        )
+      );
+      return {
+        ok: true,
+        upgraded: true,
+        message: `Stay offer added to ${existing.buildingName} (${existing.broadArea})!`,
+      };
+    }
     if (existing) {
       const existingTypes = new Set(existing.units.map((u) => u.type));
       const newUnits = incoming.units.filter((u) => !existingTypes.has(u.type));
@@ -1033,6 +1204,9 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       themeMode,
       palette,
       toggleTheme,
+      userSettings,
+      updateUserSettings,
+      isHydrated,
       stage,
       setStage,
       isGuest,
@@ -1064,6 +1238,8 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       scoutListingsCount,
       logout,
       listings,
+      places,
+      offers,
       products,
       services,
       addService,
@@ -1110,6 +1286,8 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [
       themeMode,
       palette,
+      userSettings,
+      isHydrated,
       stage,
       isGuest,
       guestPrompt,

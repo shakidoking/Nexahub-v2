@@ -116,23 +116,15 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
   const activeCommunity = communities.find((c) => c.id === activeCommunityId) || null;
 
   const visibleListings = useMemo(() => {
-    let base = listings;
-    if (topTab === 'airbnbs') base = base.filter((l) => l.kind === 'airbnb');
-    else if (topTab === 'following')
-      base = base.filter((l) => followingIds.includes(l.ownerId));
-
-    if (landmarkFilter !== 'All') {
-      base = base.filter((l) =>
-        l.landmarks.some((lm) => lm.category === landmarkFilter)
-      );
-    }
-
     return mockAdapter.search.filterAndRank(
-      base,
+      listings,
       {
         query: searchQuery,
         area: areaFilter,
         unitType: unitFilter,
+        landmark: landmarkFilter,
+        topTab: topTab === 'community' ? 'for_you' : topTab,
+        followingIds,
         maxRent: maxRentFilter,
         freshOnly,
         verifiedVisitOnly: visitedOnly,
@@ -308,7 +300,7 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                     <Text
                       style={[
                         styles.filterPillText,
-                        { color: active ? '#FFFFFF' : palette.textSecondary },
+                        { color: active ? palette.primaryFg : palette.textSecondary },
                       ]}
                     >
                       {cat === 'All' ? 'All Landmarks' : `Near ${cat}`}
@@ -339,7 +331,7 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
               <View
                 style={[
                   styles.commBanner,
-                  { backgroundColor: palette.surface, borderColor: '#05966955' },
+                  { backgroundColor: palette.surface, borderColor: palette.emerald },
                 ]}
               >
                 <View style={styles.commTop}>
@@ -361,8 +353,8 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                       { backgroundColor: isDark ? '#063729' : '#ECFDF5' },
                     ]}
                   >
-                    <Ionicons name="people" size={14} color="#059669" />
-                    <Text style={[styles.commStatText, { color: '#059669' }]}>
+                    <Ionicons name="people" size={14} color={palette.emerald} />
+                    <Text style={[styles.commStatText, { color: palette.emerald }]}>
                       {activeCommunity.members} members
                     </Text>
                   </View>
@@ -433,7 +425,7 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                             <Ionicons
                               name="navigate"
                               size={11}
-                              color="#059669"
+                              color={palette.emerald}
                               style={{ marginTop: 1 }}
                             />
                             <Text
@@ -493,7 +485,7 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                       styles.commCard,
                       {
                         backgroundColor: palette.surface,
-                        borderColor: joined ? '#05966966' : palette.border,
+                        borderColor: joined ? palette.emerald : palette.border,
                       },
                     ]}
                   >
@@ -532,8 +524,8 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                             { backgroundColor: isDark ? '#063729' : '#ECFDF5' },
                           ]}
                         >
-                          <Ionicons name="lock-open" size={13} color="#059669" />
-                          <Text style={[styles.commStatText, { color: '#059669' }]}>
+                          <Ionicons name="lock-open" size={13} color={palette.emerald} />
+                          <Text style={[styles.commStatText, { color: palette.emerald }]}>
                             All Free Inside
                           </Text>
                         </View>
@@ -547,7 +539,7 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                     <View
                       style={[
                         styles.commBtn,
-                        { backgroundColor: joined ? '#059669' : palette.primary },
+                        { backgroundColor: joined ? palette.emerald : palette.primary },
                       ]}
                     >
                       <Ionicons
@@ -902,7 +894,7 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                         borderColor: active ? palette.accent : palette.border,
                       }}
                     >
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : palette.text }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: active ? palette.primaryFg : palette.text }}>
                         {opt.label}
                       </Text>
                     </TouchableOpacity>
@@ -926,7 +918,7 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                     borderColor: freshOnly ? palette.emerald : palette.border,
                   }}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: freshOnly ? '#FFFFFF' : palette.text }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: freshOnly ? palette.primaryFg : palette.text }}>
                     {freshOnly ? '✓ Confirmed ≤ 3d' : 'Confirmed ≤ 3d'}
                   </Text>
                 </TouchableOpacity>
@@ -941,7 +933,7 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
                     borderColor: visitedOnly ? palette.emerald : palette.border,
                   }}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: visitedOnly ? '#FFFFFF' : palette.text }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: visitedOnly ? palette.primaryFg : palette.text }}>
                     {visitedOnly ? '✓ Visited On-Site' : 'Visited On-Site Only'}
                   </Text>
                 </TouchableOpacity>

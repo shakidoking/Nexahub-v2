@@ -1,6 +1,7 @@
 // Nexa Hub v2 Theme System — Light Mode default + true Dark Mode toggle.
-// Primary accent: warm Nairobi Amber/Orange (#F59E0B / #EA580C).
-// Safety accent: Trust Emerald (#059669) strictly for Trusted Fund & Verified.
+// Primary: high-contrast structural slate/button in BOTH modes (never flips meaning).
+// Accent: warm Nairobi Amber/Orange (#EA580C light / #F97316 dark) for highlights & active states.
+// Emerald: Trust Emerald strictly for Trusted Fund & Verification.
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -69,11 +70,11 @@ export const DARK_PALETTE: Palette = {
   textMuted: '#94A3B8',
   border: '#25324B',
   borderStrong: '#334155',
-  primary: '#F97316',
-  primarySoft: '#2E1E12',
-  primaryText: '#FDBA74',
-  primaryFg: '#0B1120',
-  accent: '#FB923C',
+  primary: '#F1F5F9',
+  primarySoft: '#1E293B',
+  primaryText: '#F8FAFC',
+  primaryFg: '#0F172A',
+  accent: '#F97316',
   accentSoft: '#332011',
   emerald: '#10B981',
   emeraldSoft: '#063729',
@@ -104,6 +105,37 @@ export const Radii = {
   xl: 24,
   pill: 999,
 };
+
+export const Typography = {
+  name: { fontSize: 16, fontWeight: '800' as const, lineHeight: 21 },
+  price: { fontSize: 17, fontWeight: '900' as const, lineHeight: 22 },
+  body: { fontSize: 14, fontWeight: '500' as const, lineHeight: 20 },
+  caption: { fontSize: 11.5, fontWeight: '600' as const, lineHeight: 15 },
+};
+
+export const Shadow = {
+  shadowColor: '#000',
+  shadowOpacity: 0.14,
+  shadowRadius: 16,
+  shadowOffset: { width: 0, height: 8 },
+  elevation: 10,
+};
+
+export const getSurfaces = (palette: Palette) => ({
+  paper: { backgroundColor: palette.bg },
+  card: {
+    backgroundColor: palette.surface,
+    borderColor: palette.border,
+    borderWidth: 1,
+    borderRadius: Radii.lg,
+  },
+  glass: {
+    backgroundColor: palette.navBg,
+    borderColor: palette.navBorder,
+    borderWidth: 1,
+    ...Shadow,
+  },
+});
 
 export const formatKES = (amount: number): string =>
   `KES ${amount.toLocaleString('en-KE')}`;
