@@ -25,6 +25,7 @@ from .serializers import (
     UserProfileSerializer,
     UserSettingsSerializer,
 )
+from .sms import send_otp_sms
 
 
 class OtpRequestView(APIView):
@@ -42,8 +43,9 @@ class OtpRequestView(APIView):
             code_hash=make_password(code),
             expires_at=timezone.now() + timedelta(minutes=5),
         )
+        sms_sent = send_otp_sms(phone=phone, code=code)
         # Never return the OTP code in production responses.
-        payload = {"status": "sent", "expires_in_seconds": 300}
+        payload = {"status": "sent", "expires_in_seconds": 300, "sms_sent": sms_sent}
         if settings.DEBUG:
             payload["dev_code"] = code
         return Response(payload, status=status.HTTP_200_OK)
