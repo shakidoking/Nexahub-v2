@@ -15,6 +15,7 @@ import {
   fetchLiveListings,
   fetchProducts,
   fetchServices,
+  hydrateAuthSession,
   isApiConfigured,
   logoutApi,
   sendChatMessage as sendChatMessageApi,
@@ -358,6 +359,7 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [listings, setListings] = useState<HomeListing[]>(INITIAL_LISTINGS);
   useEffect(() => {
     let active = true;
+    void hydrateAuthSession();
     fetchLiveListings().then((live) => {
       if (active && live && live.length > 0) setListings(live);
     });
@@ -952,7 +954,16 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isApiConfigured() && /^[0-9a-f-]{36}$/i.test(productId)) {
       const localId = order.id;
       void createShopOrderApi({ productId, quantity: 1, payoutDestination }).then((res) => {
-        if (!res.ok || !res.order) return;
+        if (!res.ok || !res.order) {
+          setOrders((prev) => prev.filter((x) => x.id !== localId));
+          setWalletBalance((b) => b + total);
+          pushNotification(
+            'shop',
+            'Order Rejected by Server',
+            res.error || 'Could not place order. Your wallet balance was restored.'
+          );
+          return;
+        }
         const apiId = typeof res.order.id === 'string' ? res.order.id : localId;
         setOrders((prev) =>
           prev.map((x) =>
@@ -1065,7 +1076,18 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { ok: false, message: 'Incorrect Delivery Code. Money stays protected.' };
     }
     if (isApiConfigured() && /^[0-9a-f-]{36}$/i.test(orderId)) {
-      void deliverShopOrderApi(orderId, code.trim());
+      void deliverShopOrderApi(orderId, code.trim()).then((res) => {
+        if (!res.ok) {
+          setOrders((prev) =>
+            prev.map((x) => (x.id === orderId ? { ...x, status: 'in_transit' } : x))
+          );
+          pushNotification(
+            'shop',
+            'Delivery Confirmation Failed',
+            res.error || 'Server rejected the Delivery Code. Money stays protected.'
+          );
+        }
+      });
     }
     setOrders((prev) =>
       prev.map((x) => (x.id === orderId ? { ...x, status: 'delivered' } : x))

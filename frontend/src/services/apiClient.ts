@@ -1,20 +1,36 @@
+import * as SecureStore from 'expo-secure-store';
 import { HomeListing, Product, ServiceListing, UnitOption, UserRole } from '../types';
 
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL || '').replace(/\/+$/, '');
+const REFRESH_TOKEN_KEY = 'nexahub.refresh_token';
 
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
 
 export const isApiConfigured = (): boolean => Boolean(API_BASE);
 
+async function persistRefreshToken(token: string | null): Promise<void> {
+  try {
+    if (token) {
+      await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token);
+    } else {
+      await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore on platforms where SecureStore is unavailable (e.g. web).
+  }
+}
+
 export function setAuthTokens(tokens: { access: string; refresh: string }): void {
   accessToken = tokens.access;
   refreshToken = tokens.refresh;
+  void persistRefreshToken(tokens.refresh);
 }
 
 export function clearAuthTokens(): void {
   accessToken = null;
   refreshToken = null;
+  void persistRefreshToken(null);
 }
 
 export function makeIdempotencyKey(prefix: string): string {
@@ -162,8 +178,24 @@ async function refreshAccessToken(): Promise<boolean> {
     const data = await res.json();
     if (!data?.access) return false;
     accessToken = data.access;
-    if (data.refresh) refreshToken = data.refresh;
+    if (data.refresh) {
+      refreshToken = data.refresh;
+      void persistRefreshToken(data.refresh);
+    }
     return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function hydrateAuthSession(): Promise<boolean> {
+  if (!API_BASE) return false;
+  if (accessToken) return true;
+  try {
+    const stored = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+    if (!stored) return false;
+    refreshToken = stored;
+    return await refreshAccessToken();
   } catch {
     return false;
   }
