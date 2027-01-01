@@ -1,7 +1,7 @@
 import os
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from dotenv import load_dotenv
 
@@ -62,13 +62,14 @@ TEMPLATES = [
 
 
 def _database_from_url(url: str) -> dict:
-    parsed = urlparse(url)
+    clean_url = "".join(url.split())
+    parsed = urlparse(clean_url)
     sslmode = parse_qs(parsed.query).get("sslmode", [os.getenv("DB_SSLMODE", "require")])[0]
     return {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": parsed.path.lstrip("/"),
-        "USER": parsed.username or "",
-        "PASSWORD": parsed.password or "",
+        "USER": unquote(parsed.username or ""),
+        "PASSWORD": unquote(parsed.password or ""),
         "HOST": parsed.hostname or "",
         "PORT": str(parsed.port or 5432),
         # Neon pooled connections work best with persistent age off or short behind PgBouncer.
@@ -197,4 +198,16 @@ NEXA_RULES = {
     "FLAG_REFUND_RATIO": 0.5,
     "MAX_PIN_ATTEMPTS": 5,
     "AUTO_FLAG_REFUND_ENABLED": AUTO_FLAG_REFUND_ENABLED,
+}
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {"class": "logging.StreamHandler"},
+    },
+    "loggers": {
+        "django.request": {"handlers": ["console"], "level": "ERROR", "propagate": False},
+        "config.views": {"handlers": ["console"], "level": "ERROR", "propagate": False},
+    },
 }
