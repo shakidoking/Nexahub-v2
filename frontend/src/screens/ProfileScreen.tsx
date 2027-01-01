@@ -14,6 +14,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import * as Updates from 'expo-updates';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AppHeader } from '../components/AppHeader';
 import { getPhotosForListing } from '../components/AutoImageCarousel';
@@ -100,6 +101,38 @@ export const ProfileScreen: React.FC = () => {
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [settingsQuery, setSettingsQuery] = useState('');
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState('v2.0.0 · Tap to check for updates');
+
+  const handleCheckForUpdates = async () => {
+    if (!Updates.isEnabled) {
+      setUpdateStatus('v2.0.0 · Updates active in built APK/Play Store app');
+      Alert.alert('App Updates', 'Over-the-air updates run inside built APK or Play Store releases.');
+      return;
+    }
+    setUpdateBusy(true);
+    setUpdateStatus('Checking for updates...');
+    try {
+      const check = await Updates.checkForUpdateAsync();
+      if (!check.isAvailable) {
+        setUpdateStatus('v2.0.0 · Up to date');
+        Alert.alert('Up to date', 'You already have the latest Nexa Hub update.');
+        return;
+      }
+      setUpdateStatus('Downloading update...');
+      await Updates.fetchUpdateAsync();
+      setUpdateStatus('Update ready · Restart to apply');
+      Alert.alert('Update Ready', 'Restart Nexa Hub now to apply the latest update?', [
+        { text: 'Later', style: 'cancel' },
+        { text: 'Restart Now', onPress: () => void Updates.reloadAsync() },
+      ]);
+    } catch {
+      setUpdateStatus('v2.0.0 · Update check failed');
+      Alert.alert('Update Check Failed', 'Check your internet connection and try again.');
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
 
   // Read persisted profile, notification & privacy fields directly from UserSettings
   const { username, bio, homeArea, avatarUri, bannerUri, bannerPresetId } = userSettings.account;
@@ -967,6 +1000,38 @@ export const ProfileScreen: React.FC = () => {
                       )}
                     </View>
                   </>
+                )}
+
+                {matchesSetting('update', 'version', 'download', 'ota', 'app') && (
+                  <View
+                    style={{
+                      borderRadius: Radii.lg,
+                      borderWidth: 1,
+                      overflow: 'hidden',
+                      backgroundColor: palette.surface,
+                      borderColor: palette.border,
+                      marginBottom: Spacing.sm,
+                    }}
+                  >
+                    <TouchableOpacity
+                      disabled={updateBusy}
+                      style={[styles.settingRow, { borderTopWidth: 0, opacity: updateBusy ? 0.65 : 1 }]}
+                      onPress={() => void handleCheckForUpdates()}
+                    >
+                      <View style={styles.settingLeft}>
+                        <Ionicons name="cloud-download-outline" size={19} color={profileAccent} />
+                        <View>
+                          <Text style={[styles.settingTitle, { color: palette.text }]}>
+                            {updateBusy ? 'Updating...' : 'Check for App Updates'}
+                          </Text>
+                          <Text style={[styles.settingSub, { color: palette.textMuted }]}>
+                            {updateStatus}
+                          </Text>
+                        </View>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                    </TouchableOpacity>
+                  </View>
                 )}
 
                 {/* 5. LOGIN & DANGER ZONE */}
