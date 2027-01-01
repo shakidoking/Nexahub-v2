@@ -156,6 +156,8 @@ interface NexaContextValue {
 
   // Data
   listings: HomeListing[];
+  isRefreshing: boolean;
+  refreshCatalog: () => Promise<void>;
   places: Place[];
   offers: Offer[];
   products: Product[];
@@ -357,18 +359,35 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [scoutListingsCount, setScoutListingsCount] = useState(18);
 
   const [listings, setListings] = useState<HomeListing[]>(INITIAL_LISTINGS);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const refreshCatalog = async () => {
+    setIsRefreshing(true);
+    try {
+      const [liveListings, liveProducts, liveServices] = await Promise.all([
+        fetchLiveListings(),
+        fetchProducts(),
+        fetchServices(),
+      ]);
+      if (liveListings && liveListings.length > 0) setListings(liveListings);
+      if (liveProducts && liveProducts.length > 0) setProducts(liveProducts);
+      if (liveServices && liveServices.length > 0) setServices(liveServices);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     let active = true;
     void hydrateAuthSession();
-    fetchLiveListings().then((live) => {
-      if (active && live && live.length > 0) setListings(live);
-    });
-    fetchProducts().then((live) => {
-      if (active && live && live.length > 0) setProducts(live);
-    });
-    fetchServices().then((live) => {
-      if (active && live && live.length > 0) setServices(live);
-    });
+    Promise.all([fetchLiveListings(), fetchProducts(), fetchServices()]).then(
+      ([liveListings, liveProducts, liveServices]) => {
+        if (!active) return;
+        if (liveListings && liveListings.length > 0) setListings(liveListings);
+        if (liveProducts && liveProducts.length > 0) setProducts(liveProducts);
+        if (liveServices && liveServices.length > 0) setServices(liveServices);
+      }
+    );
     return () => {
       active = false;
     };
@@ -1326,6 +1345,8 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       scoutListingsCount,
       logout,
       listings,
+      isRefreshing,
+      refreshCatalog,
       places,
       offers,
       products,

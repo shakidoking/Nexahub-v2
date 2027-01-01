@@ -4,6 +4,7 @@ import {
   Animated,
   Dimensions,
   Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -71,6 +72,8 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     requireAuth,
     isGuest,
     userPrefs,
+    isRefreshing,
+    refreshCatalog,
   } = useNexa();
 
   const [topTab, setTopTab] = useState<HomeTopTab>('for_you');
@@ -572,6 +575,14 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
         <Animated.ScrollView
           contentContainerStyle={styles.feedScroll}
           scrollEventThrottle={16}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={refreshCatalog}
+              tintColor={palette.accent}
+              colors={[palette.accent]}
+            />
+          }
           onScroll={Animated.event(
             [{ nativeEvent: { contentOffset: { y: scrollY } } }],
             { useNativeDriver: false }

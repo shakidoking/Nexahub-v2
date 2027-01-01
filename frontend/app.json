@@ -4,17 +4,15 @@
     "slug": "nexa-hub",
     "version": "2.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/nexahub-logo.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#F8F7F4",
+        "foregroundImage": "./assets/nexahub-logo.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.shakidosteam.nexahub"

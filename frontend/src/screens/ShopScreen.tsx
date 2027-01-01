@@ -4,6 +4,7 @@ import {
   Animated,
   Dimensions,
   Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -73,6 +74,8 @@ export const ShopScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     removeFromCart,
     toggleSaveProduct,
     isProductSaved,
+    isRefreshing,
+    refreshCatalog,
   } = useNexa();
 
   const isDark = palette.mode === 'dark';
@@ -408,6 +411,14 @@ export const ShopScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
       <Animated.ScrollView
         contentContainerStyle={styles.gridScroll}
         scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={refreshCatalog}
+            tintColor={palette.accent}
+            colors={[palette.accent]}
+          />
+        }
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { y: scrollY } } }],
           { useNativeDriver: false }

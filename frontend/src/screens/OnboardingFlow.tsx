@@ -507,7 +507,9 @@ export const OnboardingFlow: React.FC = () => {
                 {otpStep ? (
                   <View style={{ marginTop: Spacing.md }}>
                     <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                      Enter 6-digit OTP (Demo: any code)
+                      {isApiConfigured()
+                        ? 'Enter the 6-digit OTP sent to your phone'
+                        : 'Enter 6-digit OTP (Demo: any code)'}
                     </Text>
                     <TextInput
                       style={[
@@ -537,7 +539,8 @@ export const OnboardingFlow: React.FC = () => {
                       style={[styles.primaryBtn, { backgroundColor: palette.emerald, opacity: otpBusy ? 0.65 : 1 }]}
                       onPress={async () => {
                         fireTap();
-                        const normalized = `+254 ${(phoneInput || '712 345 678').trim()}`;
+                        const digits = (phoneInput || '712345678').replace(/\D/g, '').replace(/^0/, '');
+                        const normalized = `+254${digits}`;
                         if (!isApiConfigured()) {
                           setUserPhone(normalized);
                           setStage('role');
@@ -545,7 +548,7 @@ export const OnboardingFlow: React.FC = () => {
                         }
                         setOtpBusy(true);
                         setOtpError(null);
-                        const res = await verifyOtp(normalized, otp.trim());
+                        const res = await verifyOtp(normalized, otp.trim(), userName.trim());
                         setOtpBusy(false);
                         if (!res.ok) {
                           setOtpError(res.error || 'Invalid OTP code.');
@@ -560,38 +563,60 @@ export const OnboardingFlow: React.FC = () => {
                         {otpBusy ? 'Verifying...' : 'Verify & Continue'}
                       </Text>
                     </TouchableOpacity>
+                    <TouchableOpacity
+                      disabled={otpBusy}
+                      onPress={() => {
+                        fireTap();
+                        setOtpStep(false);
+                        setOtp('');
+                        setOtpError(null);
+                      }}
+                      style={{ alignItems: 'center', marginTop: Spacing.sm }}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: '700', color: palette.textSecondary }}>
+                        Change phone number or resend OTP
+                      </Text>
+                    </TouchableOpacity>
                   </View>
                 ) : (
-                  <TouchableOpacity
-                    disabled={otpBusy}
-                    style={[
-                      styles.primaryBtn,
-                      { backgroundColor: palette.primary, marginTop: Spacing.lg, opacity: otpBusy ? 0.65 : 1 },
-                    ]}
-                    onPress={async () => {
-                      fireTap();
-                      const normalized = `+254 ${(phoneInput || '712 345 678').trim()}`;
-                      if (!isApiConfigured()) {
+                  <View>
+                    {otpError ? (
+                      <Text style={{ color: palette.danger, fontSize: 12, marginTop: Spacing.sm }}>
+                        {otpError}
+                      </Text>
+                    ) : null}
+                    <TouchableOpacity
+                      disabled={otpBusy}
+                      style={[
+                        styles.primaryBtn,
+                        { backgroundColor: palette.primary, marginTop: Spacing.lg, opacity: otpBusy ? 0.65 : 1 },
+                      ]}
+                      onPress={async () => {
+                        fireTap();
+                        const digits = (phoneInput || '712345678').replace(/\D/g, '').replace(/^0/, '');
+                        const normalized = `+254${digits}`;
+                        if (!isApiConfigured()) {
+                          setOtpStep(true);
+                          return;
+                        }
+                        setOtpBusy(true);
+                        setOtpError(null);
+                        const res = await requestOtp(normalized);
+                        setOtpBusy(false);
+                        if (!res.ok) {
+                          setOtpError(res.error || 'Could not send OTP.');
+                          return;
+                        }
+                        if (res.devCode) setOtp(res.devCode);
                         setOtpStep(true);
-                        return;
-                      }
-                      setOtpBusy(true);
-                      setOtpError(null);
-                      const res = await requestOtp(normalized);
-                      setOtpBusy(false);
-                      if (!res.ok) {
-                        setOtpError(res.error || 'Could not send OTP.');
-                        return;
-                      }
-                      if (res.devCode) setOtp(res.devCode);
-                      setOtpStep(true);
-                    }}
-                  >
-                    <Ionicons name="call-outline" size={18} color={palette.primaryFg} />
-                    <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
-                      {otpBusy ? 'Sending OTP...' : 'Continue with Phone'}
-                    </Text>
-                  </TouchableOpacity>
+                      }}
+                    >
+                      <Ionicons name="call-outline" size={18} color={palette.primaryFg} />
+                      <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
+                        {otpBusy ? 'Sending OTP...' : 'Continue with Phone'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 )}
 
                 <View style={styles.orRow}>
