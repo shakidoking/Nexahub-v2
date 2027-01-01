@@ -16,8 +16,11 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.audit.services import log_audit
-from .models import OtpChallenge, RoleActivation, User, UserSettings
+from .google_auth import GoogleAuthError, allowed_google_client_ids, hash_state, verify_google_id_token
+from .models import OAuthState, OtpChallenge, RoleActivation, User, UserSettings
 from .serializers import (
+    GoogleOAuthStartSerializer,
+    GoogleOAuthVerifySerializer,
     MediaUploadSignatureSerializer,
     OtpRequestSerializer,
     OtpVerifySerializer,
@@ -110,6 +113,134 @@ class OtpVerifyView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class GoogleOAuthStartView(APIView):
+    """Issue single-use OAuth state & nonce to prevent Login CSRF."""
+
+    permission_classes = [AllowAny]
+    throttle_scope = "oauth_start"
+
+    def post(self, request):
+        serializer = GoogleOAuthStartSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        raw_state = secrets.token_urlsafe(32)
+        nonce = secrets.token_urlsafe(24)
+        ttl = settings.OAUTH_STATE_TTL_SECONDS
+
+        OAuthState.objects.create(
+            provider="google",
+            state_hash=hash_state(raw_state),
+            nonce=nonce,
+            code_challenge=serializer.validated_data.get("code_challenge", ""),
+            redirect_uri=serializer.validated_data.get("redirect_uri", ""),
+            expires_at=timezone.now() + timedelta(seconds=ttl),
+        )
+
+        resp = Response(
+            {
+                "state": raw_state,
+                "nonce": nonce,
+                "expires_in_seconds": ttl,
+                "client_ids_configured": bool(allowed_google_client_ids()),
+            },
+            status=status.HTTP_200_OK,
+        )
+        resp.set_cookie(
+            key=settings.OAUTH_STATE_COOKIE_NAME,
+            value=raw_state,
+            max_age=ttl,
+            httponly=True,
+            secure=not settings.DEBUG,
+            samesite="Lax",
+            path="/api/v1/auth/google/",
+        )
+        return resp
+
+
+class GoogleOAuthVerifyView(APIView):
+    """Verify OAuth state (single-use + cookie match), nonce, and Google ID token."""
+
+    permission_classes = [AllowAny]
+    throttle_scope = "oauth_verify"
+
+    def post(self, request):
+        serializer = GoogleOAuthVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        submitted_state = serializer.validated_data["state"]
+        id_token = serializer.validated_data["id_token"]
+        cookie_name = settings.OAUTH_STATE_COOKIE_NAME
+        cookie_state = request.COOKIES.get(cookie_name)
+
+        def _reject(detail: str, code=status.HTTP_403_FORBIDDEN):
+            error_resp = Response({"detail": detail}, status=code)
+            error_resp.delete_cookie(cookie_name, path="/api/v1/auth/google/")
+            return error_resp
+
+        # Enforce constant-time cookie match whenever a cookie is carried (web/hybrid).
+        if cookie_state and not hmac.compare_digest(cookie_state, submitted_state):
+            return _reject("OAuth state mismatch. Request blocked.")
+
+        with transaction.atomic():
+            oauth_state = (
+                OAuthState.objects.select_for_update()
+                .filter(provider="google", state_hash=hash_state(submitted_state))
+                .first()
+            )
+            if not oauth_state:
+                return _reject("Invalid OAuth state.")
+            if oauth_state.consumed_at is not None:
+                return _reject("OAuth state has already been used.")
+            if oauth_state.expires_at < timezone.now():
+                return _reject("OAuth state has expired.")
+
+            # Consume atomically before token verification so failed attempts cannot replay state.
+            oauth_state.consumed_at = timezone.now()
+            oauth_state.save(update_fields=["consumed_at"])
+            expected_nonce = oauth_state.nonce
+
+        try:
+            claims = verify_google_id_token(id_token)
+        except GoogleAuthError as exc:
+            return _reject(str(exc), code=status.HTTP_403_FORBIDDEN)
+
+        if not claims["nonce"] or not hmac.compare_digest(claims["nonce"], expected_nonce):
+            return _reject("OAuth nonce mismatch. Request blocked.")
+
+        with transaction.atomic():
+            # Email sign-in never auto-grants phone_checked or id_checked.
+            user, created = User.objects.get_or_create(
+                email=claims["email"],
+                defaults={"name": claims["name"], "active_role": "seeker"},
+            )
+            if not user.name and claims["name"]:
+                user.name = claims["name"]
+                user.save(update_fields=["name", "updated_at"])
+            RoleActivation.objects.get_or_create(user=user, role="seeker")
+            if not hasattr(user, "settings"):
+                UserSettings.objects.create(user=user, **UserSettings.default_sections(user))
+
+        refresh = RefreshToken.for_user(user)
+        log_audit(
+            actor=user,
+            action="auth.google_login",
+            target_type="User",
+            target_id=user.id,
+            metadata={"created": created},
+            request=request,
+        )
+        ok_resp = Response(
+            {
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
+                "user": UserProfileSerializer(user).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+        ok_resp.delete_cookie(cookie_name, path="/api/v1/auth/google/")
+        return ok_resp
 
 
 class LogoutView(APIView):

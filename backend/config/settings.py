@@ -128,6 +128,8 @@ REST_FRAMEWORK = {
         "user": "180/minute",
         "otp_request": "5/minute",
         "otp_verify": "10/minute",
+        "oauth_start": "20/minute",
+        "oauth_verify": "20/minute",
         "pin_attempt": "10/minute",
         "report": "10/hour",
     },
@@ -184,6 +186,13 @@ AFRICASTALKING_API_URL = os.getenv("AFRICASTALKING_API_URL", "")
 AFRICASTALKING_USERNAME = os.getenv("AFRICASTALKING_USERNAME", "")
 AFRICASTALKING_API_KEY = os.getenv("AFRICASTALKING_API_KEY", "")
 AFRICASTALKING_SENDER_ID = os.getenv("AFRICASTALKING_SENDER_ID", "")
+
+GOOGLE_OAUTH_CLIENT_ID_WEB = os.getenv("GOOGLE_OAUTH_CLIENT_ID_WEB", "").strip()
+GOOGLE_OAUTH_CLIENT_ID_ANDROID = os.getenv("GOOGLE_OAUTH_CLIENT_ID_ANDROID", "").strip()
+GOOGLE_OAUTH_TOKENINFO_URL = os.getenv("GOOGLE_OAUTH_TOKENINFO_URL", "").strip()
+GOOGLE_OAUTH_ALLOWED_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
+OAUTH_STATE_TTL_SECONDS = int(os.getenv("OAUTH_STATE_TTL_SECONDS", "600"))
+OAUTH_STATE_COOKIE_NAME = "nexahub_oauth_state"
 
 PAYMENT_ADAPTER = os.getenv("PAYMENT_ADAPTER", "mock")
 # Per docs/BACKEND_RULES.md (Rules 4 & 10): 2 flags auto-pause for staged review; no silent auto-refund.

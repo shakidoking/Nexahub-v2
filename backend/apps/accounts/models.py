@@ -138,3 +138,20 @@ class OtpChallenge(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["phone", "-created_at"])]
+
+
+class OAuthState(models.Model):
+    """Single-use server-side OAuth state & nonce to prevent Login CSRF."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=20, default="google")
+    state_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    nonce = models.CharField(max_length=64)
+    code_challenge = models.CharField(max_length=128, blank=True, default="")
+    redirect_uri = models.CharField(max_length=255, blank=True, default="")
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["provider", "expires_at"])]

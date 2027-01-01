@@ -261,3 +261,104 @@ class SecurityAndBusinessRulesTests(TestCase):
         self.assertEqual(booking.status, "refunded")
         self.assertEqual(booking.amount_held, 0)
         self.assertEqual(payment_adapter.get_balance(self.seeker1), 50000)
+
+    def test_google_oauth_enforces_state_cookie_single_use_and_nonce(self):
+        from unittest.mock import patch
+        from django.conf import settings as django_settings
+        from django.test import override_settings
+        from apps.accounts.models import OAuthState
+
+        client = APIClient()
+        with override_settings(GOOGLE_OAUTH_CLIENT_ID_WEB="test-web-client-id"):
+            start = client.post("/api/v1/auth/google/start/", {}, format="json")
+            self.assertEqual(start.status_code, 200)
+            state = start.data["state"]
+            nonce = start.data["nonce"]
+            cookie = start.cookies.get("nexahub_oauth_state")
+            self.assertIsNotNone(cookie)
+            self.assertEqual(cookie.value, state)
+            self.assertTrue(cookie["httponly"])
+
+            # 1) Wrong/missing state is blocked.
+            bad_state = client.post(
+                "/api/v1/auth/google/verify/",
+                {"state": "attacker-forged-state", "id_token": "fake"},
+                format="json",
+            )
+            self.assertEqual(bad_state.status_code, 403)
+
+            # 2) Valid state + matching nonce creates user without auto-verifying phone/ID.
+            valid_claims = {
+                "iss": django_settings.GOOGLE_OAUTH_ALLOWED_ISSUERS[0],
+                "aud": "test-web-client-id",
+                "exp": str(int(timezone.now().timestamp()) + 300),
+                "email_verified": "true",
+                "email": "dave.test@example.com",
+                "name": "Dave Test",
+                "sub": "google-sub-123",
+                "nonce": nonce,
+            }
+            with patch("apps.accounts.google_auth._fetch_tokeninfo", return_value=valid_claims):
+                ok = client.post(
+                    "/api/v1/auth/google/verify/",
+                    {"state": state, "id_token": "valid-token"},
+                    format="json",
+                )
+            self.assertEqual(ok.status_code, 200)
+            self.assertIn("access", ok.data)
+            self.assertIn("refresh", ok.data)
+            self.assertEqual(ok.data["user"]["email"], "dave.test@example.com")
+            self.assertFalse(ok.data["user"]["phone_checked"])
+            self.assertFalse(ok.data["user"]["id_checked"])
+
+            # 3) Replay of consumed state is blocked.
+            with patch("apps.accounts.google_auth._fetch_tokeninfo", return_value=valid_claims):
+                replay = client.post(
+                    "/api/v1/auth/google/verify/",
+                    {"state": state, "id_token": "valid-token"},
+                    format="json",
+                )
+            self.assertEqual(replay.status_code, 403)
+
+            # 4) Expired state is blocked.
+            s2 = client.post("/api/v1/auth/google/start/", {}, format="json")
+            OAuthState.objects.update(expires_at=timezone.now() - timedelta(minutes=1))
+            expired = client.post(
+                "/api/v1/auth/google/verify/",
+                {"state": s2.data["state"], "id_token": "valid-token"},
+                format="json",
+            )
+            self.assertEqual(expired.status_code, 403)
+
+            # 5) Mismatched nonce is blocked.
+            s3 = client.post("/api/v1/auth/google/start/", {}, format="json")
+            wrong_nonce_claims = {**valid_claims, "nonce": "wrong-nonce"}
+            with patch("apps.accounts.google_auth._fetch_tokeninfo", return_value=wrong_nonce_claims):
+                bad_nonce = client.post(
+                    "/api/v1/auth/google/verify/",
+                    {"state": s3.data["state"], "id_token": "valid-token"},
+                    format="json",
+                )
+            self.assertEqual(bad_nonce.status_code, 403)
+
+            # 6) Unverified email is blocked.
+            s4 = client.post("/api/v1/auth/google/start/", {}, format="json")
+            unverified_claims = {**valid_claims, "nonce": s4.data["nonce"], "email_verified": "false"}
+            with patch("apps.accounts.google_auth._fetch_tokeninfo", return_value=unverified_claims):
+                bad_email = client.post(
+                    "/api/v1/auth/google/verify/",
+                    {"state": s4.data["state"], "id_token": "valid-token"},
+                    format="json",
+                )
+            self.assertEqual(bad_email.status_code, 403)
+
+            # 7) Wrong audience (aud) is blocked.
+            s5 = client.post("/api/v1/auth/google/start/", {}, format="json")
+            bad_aud_claims = {**valid_claims, "nonce": s5.data["nonce"], "aud": "other-app-client-id"}
+            with patch("apps.accounts.google_auth._fetch_tokeninfo", return_value=bad_aud_claims):
+                bad_aud = client.post(
+                    "/api/v1/auth/google/verify/",
+                    {"state": s5.data["state"], "id_token": "valid-token"},
+                    format="json",
+                )
+            self.assertEqual(bad_aud.status_code, 403)

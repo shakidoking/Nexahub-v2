@@ -255,6 +255,63 @@ export async function verifyOtp(
   }
 }
 
+export async function startGoogleAuth(input?: {
+  codeChallenge?: string;
+  redirectUri?: string;
+}): Promise<{
+  ok: boolean;
+  state?: string;
+  nonce?: string;
+  expiresIn?: number;
+  clientIdsConfigured?: boolean;
+  error?: string;
+}> {
+  if (!API_BASE) return { ok: false, error: 'API URL not configured.' };
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/auth/google/start/`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code_challenge: input?.codeChallenge || '',
+        redirect_uri: input?.redirectUri || '',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data?.detail || 'Could not start Google sign-in.' };
+    return {
+      ok: true,
+      state: data.state,
+      nonce: data.nonce,
+      expiresIn: data.expires_in_seconds,
+      clientIdsConfigured: Boolean(data.client_ids_configured),
+    };
+  } catch {
+    return { ok: false, error: 'Network error while starting Google sign-in.' };
+  }
+}
+
+export async function verifyGoogleAuth(
+  state: string,
+  idToken: string
+): Promise<{ ok: boolean; user?: ApiUserProfile; error?: string }> {
+  if (!API_BASE) return { ok: false, error: 'API URL not configured.' };
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/auth/google/verify/`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state, id_token: idToken }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data?.detail || 'Google sign-in failed.' };
+    setAuthTokens({ access: data.access, refresh: data.refresh });
+    return { ok: true, user: data.user };
+  } catch {
+    return { ok: false, error: 'Network error while verifying Google sign-in.' };
+  }
+}
+
 export async function logoutApi(): Promise<void> {
   if (API_BASE && refreshToken) {
     try {

@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { NexaLogo } from '../components/NexaLogo';
 import { WelcomeShowcase } from '../components/WelcomeShowcase';
 import { NAIROBI_AREAS, ROLE_META } from '../data/mockData';
-import { isApiConfigured, requestOtp, verifyOtp } from '../services/apiClient';
+import { isApiConfigured, requestOtp, startGoogleAuth, verifyOtp } from '../services/apiClient';
 import { useNexa } from '../store/NexaStore';
 import { Radii, Spacing } from '../theme';
 import { UserRole } from '../types';
@@ -626,18 +626,36 @@ export const OnboardingFlow: React.FC = () => {
                 </View>
 
                 <TouchableOpacity
+                  disabled={otpBusy}
                   style={[
                     styles.googleBtn,
                     {
                       backgroundColor: isDark ? palette.surfaceMuted : '#FFFFFF',
                       borderColor: palette.borderStrong,
+                      opacity: otpBusy ? 0.65 : 1,
                     },
                   ]}
-                  onPress={() => {
+                  onPress={async () => {
                     fireTap();
                     setOtpStep(false);
                     setOtp('');
-                    setStage('verify_phone');
+                    setOtpError(null);
+                    if (!isApiConfigured()) {
+                      setStage('verify_phone');
+                      return;
+                    }
+                    setOtpBusy(true);
+                    const start = await startGoogleAuth();
+                    setOtpBusy(false);
+                    if (!start.ok) {
+                      setOtpError(start.error || 'Google sign-in is unavailable right now.');
+                      return;
+                    }
+                    if (!start.clientIdsConfigured) {
+                      setOtpError('Google sign-in is not configured yet. Please continue with phone OTP.');
+                      return;
+                    }
+                    setOtpError('Google SDK sign-in requires rebuilding with your Google Client IDs.');
                   }}
                 >
                   <Ionicons name="logo-google" size={18} color={palette.text} />

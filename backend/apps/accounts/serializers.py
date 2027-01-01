@@ -32,6 +32,16 @@ class OtpVerifySerializer(serializers.Serializer):
         return normalize_ke_phone(value)
 
 
+class GoogleOAuthStartSerializer(serializers.Serializer):
+    code_challenge = serializers.CharField(max_length=128, required=False, allow_blank=True, default="")
+    redirect_uri = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class GoogleOAuthVerifySerializer(serializers.Serializer):
+    state = serializers.CharField(max_length=128)
+    id_token = serializers.CharField(max_length=4096)
+
+
 class RoleActivateSerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=[r[0] for r in USER_ROLE_CHOICES])
     set_active = serializers.BooleanField(default=True)
