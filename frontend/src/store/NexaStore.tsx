@@ -1,13 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  INITIAL_COMMUNITIES,
-  INITIAL_LISTINGS,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_PRODUCTS,
-  INITIAL_THREADS,
-} from '../data/mockData';
-import {
   createBookingHold,
   createShopOrder as createShopOrderApi,
   deliverShopOrder as deliverShopOrderApi,
@@ -57,14 +50,14 @@ export interface RoleDetails {
   idNumber: string;
 }
 
-const STORAGE_KEY = 'nexahub.settings.v1';
+const STORAGE_KEY = 'nexahub.settings.v2';
 
 const DEFAULT_USER_SETTINGS: UserSettings = {
   account: {
-    name: 'Dave',
-    phone: '+254 712 345 678',
-    username: 'dave',
-    bio: 'Finding real homes & trusted local deals in Nairobi.',
+    name: '',
+    phone: '',
+    username: '',
+    bio: '',
     avatarUri: null,
     bannerUri: null,
     bannerPresetId: 'violet_teal',
@@ -72,13 +65,13 @@ const DEFAULT_USER_SETTINGS: UserSettings = {
     activeRole: 'seeker',
   },
   wallet: {
-    balance: mockAdapter.booking.rules.demoWalletStartBalance,
+    balance: 0,
     payoutDestination: 'M-Pesa',
   },
   preferences: {
-    preferredAreas: ['Githurai 44', 'Ruaraka'],
+    preferredAreas: [],
     minRent: null,
-    maxRent: 15000,
+    maxRent: null,
     preferredUnit: 'All',
     moveInTiming: 'This Month',
   },
@@ -356,9 +349,9 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...prev,
       wallet: { ...prev.wallet, balance: updater(prev.wallet.balance) },
     }));
-  const [scoutListingsCount, setScoutListingsCount] = useState(18);
+  const [scoutListingsCount, setScoutListingsCount] = useState(0);
 
-  const [listings, setListings] = useState<HomeListing[]>(INITIAL_LISTINGS);
+  const [listings, setListings] = useState<HomeListing[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const refreshCatalog = async () => {
@@ -369,9 +362,9 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         fetchProducts(),
         fetchServices(),
       ]);
-      if (liveListings && liveListings.length > 0) setListings(liveListings);
-      if (liveProducts && liveProducts.length > 0) setProducts(liveProducts);
-      if (liveServices && liveServices.length > 0) setServices(liveServices);
+      if (liveListings) setListings(liveListings);
+      if (liveProducts) setProducts(liveProducts);
+      if (liveServices) setServices(liveServices);
     } finally {
       setIsRefreshing(false);
     }
@@ -383,9 +376,9 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     Promise.all([fetchLiveListings(), fetchProducts(), fetchServices()]).then(
       ([liveListings, liveProducts, liveServices]) => {
         if (!active) return;
-        if (liveListings && liveListings.length > 0) setListings(liveListings);
-        if (liveProducts && liveProducts.length > 0) setProducts(liveProducts);
-        if (liveServices && liveServices.length > 0) setServices(liveServices);
+        if (liveListings) setListings(liveListings);
+        if (liveProducts) setProducts(liveProducts);
+        if (liveServices) setServices(liveServices);
       }
     );
     return () => {
@@ -393,37 +386,20 @@ export const NexaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
   const { places, offers } = useMemo(() => mockAdapter.places.mergeListingsToPlaces(listings), [listings]);
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
-  const [services, setServices] = useState<ServiceListing[]>([
-    {
-      id: 'svc-1',
-      title: 'Move-Out Deep Cleaning',
-      category: 'Cleaning',
-      description: 'Full bedsitter or 1BR scrub with supplies included.',
-      providerId: 'crew-1',
-      providerName: 'SparkleUp Nairobi Crew',
-      serviceArea: 'Githurai 44',
-      serviceMode: 'on_site',
-      pricingMode: 'fixed',
-      basePrice: 1800,
-      availabilityLabel: 'Mon–Sat · 8 AM – 5 PM',
-      imageUrl: '#065F46',
-      rating: 4.8,
-      status: 'live',
-    },
-  ]);
-  const [communities, setCommunities] = useState<PaidCommunity[]>(INITIAL_COMMUNITIES);
-  const [threads, setThreads] = useState<ChatThread[]>(INITIAL_THREADS);
-  const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [services, setServices] = useState<ServiceListing[]>([]);
+  const [communities, setCommunities] = useState<PaidCommunity[]>([]);
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [bookings, setBookings] = useState<EscrowBooking[]>([]);
   const [orders, setOrders] = useState<ShopOrder[]>([]);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [savedProductIds, setSavedProductIds] = useState<string[]>([]);
 
-  const [starredIds, setStarredIds] = useState<string[]>(['home-1']);
-  const [savedIds, setSavedIds] = useState<string[]>(['home-1', 'airbnb-1']);
-  const [followingIds, setFollowingIds] = useState<string[]>(['scout-1']);
-  const [unlockedIds, setUnlockedIds] = useState<string[]>(['home-3']);
+  const [starredIds, setStarredIds] = useState<string[]>([]);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [followingIds, setFollowingIds] = useState<string[]>([]);
+  const [unlockedIds, setUnlockedIds] = useState<string[]>([]);
   const [joinedCommunityIds, setJoinedCommunityIds] = useState<string[]>([]);
   const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
 

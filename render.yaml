@@ -22,7 +22,7 @@ services:
       - key: AUTO_FLAG_REFUND_ENABLED
         value: "false"
       - key: ENABLE_DEMO_WALLET
-        value: "true"
+        value: "false"
       - key: ALLOW_DEMO_OTP
         value: "false"
       - key: PAYMENT_ADAPTER
