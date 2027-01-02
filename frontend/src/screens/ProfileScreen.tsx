@@ -26,6 +26,7 @@ import {
   UNIT_TYPES,
 } from '../data/mockData';
 import { AddListingWizard } from '../components/AddListingWizard';
+import { ProfileSubpageKey, ProfileSubpages } from '../components/ProfileSubpages';
 import { mockAdapter } from '../services/mockAdapter';
 import { useNexa } from '../store/NexaStore';
 import { formatKES, Radii, Spacing } from '../theme';
@@ -100,9 +101,15 @@ export const ProfileScreen: React.FC = () => {
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [activeSubpage, setActiveSubpage] = useState<ProfileSubpageKey>(null);
   const [settingsQuery, setSettingsQuery] = useState('');
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateStatus, setUpdateStatus] = useState('v2.0.0 · Tap to check for updates');
+
+  const openSubpage = (key: ProfileSubpageKey) => {
+    setShowSettingsSheet(false);
+    setActiveSubpage(key);
+  };
 
   const handleCheckForUpdates = async () => {
     if (!Updates.isEnabled) {
@@ -515,63 +522,42 @@ export const ProfileScreen: React.FC = () => {
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingBottom: 34 }}
               >
-                {/* Wallet right at the top of Settings */}
-                {matchesSetting('wallet', 'balance', 'payout', 'm-pesa', 'money') && (
-                  <View
+                {/* Wallet right at the top of Settings (balance only -> opens full Wallet page) */}
+                {matchesSetting('wallet', 'balance', 'payout', 'm-pesa', 'money', 'deposit', 'withdraw') && (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open Nexa Wallet, balance ${formatKES(walletBalance)}`}
                     style={[
                       styles.drawerWalletCard,
-                      { backgroundColor: palette.surface, borderColor: palette.border },
+                      {
+                        backgroundColor: palette.surface,
+                        borderColor: palette.border,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      },
                     ]}
+                    onPress={() => openSubpage('wallet')}
                   >
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <View>
-                        <Text style={[styles.walletLabel, { color: palette.textMuted }]}>
-                          NEXA WALLET BALANCE
-                        </Text>
-                        <Text style={[styles.walletAmount, { color: palette.text }]}>
-                          {formatKES(walletBalance)}
-                        </Text>
-                      </View>
-                      <Badge label="Protected" tone="emerald" icon="shield-checkmark" small />
+                    <View>
+                      <Text style={[styles.walletLabel, { color: palette.textMuted }]}>
+                        NEXA WALLET BALANCE
+                      </Text>
+                      <Text style={[styles.walletAmount, { color: palette.text }]}>
+                        {formatKES(walletBalance)}
+                      </Text>
                     </View>
-                    <View style={[styles.payoutRow, { marginTop: 10, marginBottom: 0 }]}>
-                      {(['M-Pesa', 'Nexa Wallet'] as const).map((dest) => (
-                        <TouchableOpacity
-                          key={dest}
-                          style={[
-                            styles.payoutBtn,
-                            {
-                              backgroundColor:
-                                payoutDestination === dest ? palette.primary : palette.bg,
-                              borderColor:
-                                payoutDestination === dest
-                                  ? palette.primary
-                                  : palette.borderStrong,
-                            },
-                          ]}
-                          onPress={() => setPayoutDestination(dest)}
-                        >
-                          <Text
-                            style={[
-                              styles.payoutText,
-                              {
-                                color:
-                                  payoutDestination === dest
-                                    ? palette.primaryFg
-                                    : palette.textSecondary,
-                              },
-                            ]}
-                          >
-                            {dest}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: profileAccent }}>
+                        Open
+                      </Text>
+                      <Ionicons name="chevron-forward" size={18} color={profileAccent} />
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 )}
 
-                {/* 1. ACCOUNTS CENTER (Meta / IG / FB / X) */}
-                {matchesSetting('account', 'name', 'phone', 'bio', 'password', 'security', 'device', 'session', 'role') && (
+                {/* 1. ACCOUNTS CENTER (No account-type switching — locked to user's own role) */}
+                {matchesSetting('account', 'name', 'phone', 'bio', 'password', 'security', 'device', 'session') && (
                   <>
                     <Text style={[styles.drawerSection, { color: palette.textMuted }]}>
                       ACCOUNTS CENTER
@@ -584,6 +570,8 @@ export const ProfileScreen: React.FC = () => {
                     >
                       {matchesSetting('name', 'phone', 'bio', 'area', 'profile', 'account', 'edit', 'photo', 'banner') && (
                         <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Edit Profile and Photos"
                           style={[styles.settingRow, { borderTopWidth: 0 }]}
                           onPress={openEditProfile}
                         >
@@ -604,13 +592,10 @@ export const ProfileScreen: React.FC = () => {
 
                       {matchesSetting('password', 'security', '2fa', 'otp', 'login') && (
                         <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Password and Security"
                           style={[styles.settingRow, { borderTopColor: palette.border }]}
-                          onPress={() =>
-                            Alert.alert(
-                              'Password & Security',
-                              'Phone OTP login is active. Two-step verification (2FA) and recovery email will link here when the live backend connects.'
-                            )
-                          }
+                          onPress={() => openSubpage('security')}
                         >
                           <View style={styles.settingLeft}>
                             <Ionicons name="lock-closed-outline" size={19} color={palette.textSecondary} />
@@ -619,7 +604,7 @@ export const ProfileScreen: React.FC = () => {
                                 Password & Security
                               </Text>
                               <Text style={[styles.settingSub, { color: palette.textMuted }]}>
-                                Phone OTP • 2FA ready
+                                Phone OTP • Google OAuth • Role locked
                               </Text>
                             </View>
                           </View>
@@ -629,43 +614,16 @@ export const ProfileScreen: React.FC = () => {
 
                       {matchesSetting('device', 'session', 'logged in', 'security') && (
                         <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Linked Devices and Sessions"
                           style={[styles.settingRow, { borderTopColor: palette.border }]}
-                          onPress={() =>
-                            Alert.alert(
-                              'Active Sessions',
-                              'This device (Expo Go) is currently signed in. Remote sign-out across devices will be available in the live release.'
-                            )
-                          }
+                          onPress={() => openSubpage('devices')}
                         >
                           <View style={styles.settingLeft}>
                             <Ionicons name="phone-portrait-outline" size={19} color={palette.textSecondary} />
                             <Text style={[styles.settingTitle, { color: palette.text }]}>
                               Linked Devices & Sessions
                             </Text>
-                          </View>
-                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
-                        </TouchableOpacity>
-                      )}
-
-                      {matchesSetting('role', 'account type', 'switch', 'professional') && (
-                        <TouchableOpacity
-                          style={[styles.settingRow, { borderTopColor: palette.border }]}
-                          onPress={() => {
-                            const idx = roles.indexOf(role);
-                            const next = roles[(idx + 1) % roles.length];
-                            activateRole(next);
-                          }}
-                        >
-                          <View style={styles.settingLeft}>
-                            <Ionicons name="swap-horizontal-outline" size={19} color={palette.textSecondary} />
-                            <View>
-                              <Text style={[styles.settingTitle, { color: palette.text }]}>
-                                Account Type
-                              </Text>
-                              <Text style={[styles.settingSub, { color: profileAccent, fontWeight: '700' }]}>
-                                {meta.label} (tap to switch)
-                              </Text>
-                            </View>
                           </View>
                           <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
                         </TouchableOpacity>
@@ -911,7 +869,7 @@ export const ProfileScreen: React.FC = () => {
                 {matchesSetting('help', 'support', 'dispute', 'privacy', 'policy', 'terms', 'legal', 'earb', 'cbk', 'compliance') && (
                   <>
                     <Text style={[styles.drawerSection, { color: palette.textMuted }]}>
-                      HELP & LEGAL
+                      ACCESSIBILITY, HELP &amp; LEGAL
                     </Text>
                     <View
                       style={[
@@ -919,35 +877,46 @@ export const ProfileScreen: React.FC = () => {
                         { backgroundColor: palette.surface, borderColor: palette.border, paddingVertical: 4 },
                       ]}
                     >
-                      {matchesSetting('help', 'support', 'dispute', 'report') && (
+                      {matchesSetting('accessibility', 'font', 'text', 'screen reader', 'talkback', 'voiceover', 'contrast') && (
                         <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Accessibility settings"
                           style={[styles.settingRow, { borderTopWidth: 0 }]}
-                          onPress={() =>
-                            Alert.alert(
-                              'Help & Dispute Support',
-                              'Flag any listing from its detail page. Reports enter staged review where both parties can submit evidence and appeal before penalties apply.'
-                            )
-                          }
+                          onPress={() => openSubpage('accessibility')}
                         >
                           <View style={styles.settingLeft}>
-                            <Ionicons name="help-buoy-outline" size={19} color={palette.textSecondary} />
+                            <Ionicons name="accessibility-outline" size={19} color={profileAccent} />
                             <Text style={[styles.settingTitle, { color: palette.text }]}>
-                              Help Center & Disputes
+                              Accessibility
                             </Text>
                           </View>
                           <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
                         </TouchableOpacity>
                       )}
 
-                      {matchesSetting('privacy', 'policy', 'data') && (
+                      {matchesSetting('help', 'support', 'dispute', 'report') && (
                         <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Help Center and Disputes"
                           style={[styles.settingRow, { borderTopColor: palette.border }]}
-                          onPress={() =>
-                            Alert.alert(
-                              'Privacy Policy',
-                              'Exact house addresses stay hidden until unlocked. Caretaker phone numbers are stored privately for verification and are never exposed to Seekers.'
-                            )
-                          }
+                          onPress={() => openSubpage('help')}
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="help-buoy-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Help Center &amp; Disputes
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('privacy', 'policy', 'data', 'dpa') && (
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Privacy Policy"
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() => openSubpage('privacy')}
                         >
                           <View style={styles.settingLeft}>
                             <Ionicons name="shield-outline" size={19} color={palette.textSecondary} />
@@ -959,20 +928,51 @@ export const ProfileScreen: React.FC = () => {
                         </TouchableOpacity>
                       )}
 
-                      {matchesSetting('terms', 'fees', 'refund', 'dispute') && (
+                      {matchesSetting('terms', 'fees', 'service') && (
                         <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Terms and Fee Schedule"
                           style={[styles.settingRow, { borderTopColor: palette.border }]}
-                          onPress={() =>
-                            Alert.alert(
-                              'Fees, Refunds & Disputes',
-                              'Unlock fees paid on a listing are credited toward booked viewings (no double charge). Unanswered requests expire after 2h and auto-refund. Both sides may submit evidence and appeal.'
-                            )
-                          }
+                          onPress={() => openSubpage('terms')}
                         >
                           <View style={styles.settingLeft}>
                             <Ionicons name="document-text-outline" size={19} color={palette.textSecondary} />
                             <Text style={[styles.settingTitle, { color: palette.text }]}>
-                              Terms, Fees & Dispute Rules
+                              Terms &amp; Fee Schedule
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('refund', 'dispute', 'cancel', 'money back') && (
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Refund Policy"
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() => openSubpage('refund')}
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="refresh-circle-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Refund Policy
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                        </TouchableOpacity>
+                      )}
+
+                      {matchesSetting('cookie', 'storage', 'tracker', 'privacy') && (
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Cookie and Storage Policy"
+                          style={[styles.settingRow, { borderTopColor: palette.border }]}
+                          onPress={() => openSubpage('cookies')}
+                        >
+                          <View style={styles.settingLeft}>
+                            <Ionicons name="layers-outline" size={19} color={palette.textSecondary} />
+                            <Text style={[styles.settingTitle, { color: palette.text }]}>
+                              Cookie &amp; Storage Policy
                             </Text>
                           </View>
                           <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
@@ -981,18 +981,15 @@ export const ProfileScreen: React.FC = () => {
 
                       {matchesSetting('verification', 'legal', 'compliance', 'earb', 'cbk') && (
                         <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Verification and Legal Notice"
                           style={[styles.settingRow, { borderTopColor: palette.border }]}
-                          onPress={() =>
-                            Alert.alert(
-                              'Compliance Notice',
-                              'Verification checks (phone, ID, caretaker permission, on-site visit) are shown separately and do not guarantee tenancy or estate-agency licensing. Trusted Fund is simulated in this prototype; live launch requires licensed payment-provider & EARB legal clearance.'
-                            )
-                          }
+                          onPress={() => openSubpage('legal')}
                         >
                           <View style={styles.settingLeft}>
                             <Ionicons name="information-circle-outline" size={19} color={palette.textSecondary} />
                             <Text style={[styles.settingTitle, { color: palette.text }]}>
-                              Verification & Legal Notice
+                              Verification &amp; Legal Notice
                             </Text>
                           </View>
                           <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
@@ -1014,6 +1011,8 @@ export const ProfileScreen: React.FC = () => {
                     }}
                   >
                     <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Check for App Updates"
                       disabled={updateBusy}
                       style={[styles.settingRow, { borderTopWidth: 0, opacity: updateBusy ? 0.65 : 1 }]}
                       onPress={() => void handleCheckForUpdates()}
@@ -1036,6 +1035,8 @@ export const ProfileScreen: React.FC = () => {
 
                 {/* 5. LOGIN & DANGER ZONE */}
                 <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Log out"
                   style={[styles.logoutBtn, { backgroundColor: palette.dangerSoft }]}
                   onPress={() => {
                     setShowSettingsSheet(false);
@@ -1047,20 +1048,13 @@ export const ProfileScreen: React.FC = () => {
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete Account and Data"
                   style={{ alignItems: 'center', paddingVertical: 12 }}
-                  onPress={() =>
-                    Alert.alert(
-                      'Delete Account?',
-                      'In the live app, this will remove your profile and anonymize completed transaction records per law.',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        { text: 'Keep Account', style: 'default' },
-                      ]
-                    )
-                  }
+                  onPress={() => openSubpage('delete_account')}
                 >
                   <Text style={{ fontSize: 12, fontWeight: '700', color: palette.textMuted }}>
-                    Deactivate or Delete Account
+                    Delete Account &amp; Data
                   </Text>
                 </TouchableOpacity>
               </ScrollView>
@@ -1204,38 +1198,53 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* Quick Role Preview Switcher */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ marginBottom: Spacing.md }}
+        {/* Compact Nexa Wallet Balance Card (opens full Wallet page) */}
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Open Nexa Wallet, balance ${formatKES(walletBalance)}`}
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: Spacing.md,
+              paddingVertical: 14,
+            },
+          ]}
+          onPress={() => openSubpage('wallet')}
         >
-          {roles.map((r) => {
-            const active = role === r;
-            return (
-              <TouchableOpacity
-                key={r}
-                style={[
-                  styles.rolePill,
-                  {
-                    backgroundColor: active ? profileAccent : palette.surface,
-                    borderColor: active ? profileAccent : palette.borderStrong,
-                  },
-                ]}
-                onPress={() => activateRole(r)}
-              >
-                <Text
-                  style={[
-                    styles.rolePillText,
-                    { color: active ? '#FFFFFF' : palette.textSecondary },
-                  ]}
-                >
-                  {ROLE_META[r].short}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 12,
+                backgroundColor: palette.accentSoft,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons name="wallet-outline" size={20} color={profileAccent} />
+            </View>
+            <View>
+              <Text style={{ fontSize: 11, fontWeight: '800', color: palette.textMuted, letterSpacing: 0.6 }}>
+                NEXA WALLET
+              </Text>
+              <Text style={{ fontSize: 18, fontWeight: '900', color: palette.text }}>
+                {formatKES(walletBalance)}
+              </Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: profileAccent }}>
+              Open Wallet
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={profileAccent} />
+          </View>
+        </TouchableOpacity>
 
         {/* Profile Content Tabs Bar (Instagram / X style) */}
         <View
@@ -2162,6 +2171,21 @@ export const ProfileScreen: React.FC = () => {
             </View>
           </View>
         </Modal>
+        <ProfileSubpages
+          page={activeSubpage}
+          onClose={() => setActiveSubpage(null)}
+          onNavigate={setActiveSubpage}
+          palette={palette}
+          userName={userName}
+          userPhone={userPhone}
+          roleLabel={meta.label}
+          walletBalance={walletBalance}
+          payoutDestination={payoutDestination}
+          onSetPayoutDestination={setPayoutDestination}
+          bookings={bookings}
+          orders={orders}
+          onLogout={logout}
+        />
       </ScrollView>
     </LinearGradient>
   );
