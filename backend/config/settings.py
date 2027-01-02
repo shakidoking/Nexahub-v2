@@ -3,14 +3,20 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "dev-only-insecure-change-me-in-production")
+_DEV_SECRET_PLACEHOLDER = "dev-only-insecure-change-me-in-production"
 DEBUG = os.getenv("DJANGO_DEBUG", "true").lower() == "true"
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "" if not DEBUG else _DEV_SECRET_PLACEHOLDER).strip()
+if not DEBUG and (not SECRET_KEY or SECRET_KEY == _DEV_SECRET_PLACEHOLDER):
+    raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set to a strong unique value when DJANGO_DEBUG=false.")
 ALLOWED_HOSTS = [h.strip() for h in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
+ADMIN_URL = os.getenv("DJANGO_ADMIN_URL", "admin").strip("/") + "/"
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -153,7 +159,10 @@ CORS_ALLOW_CREDENTIALS = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
 if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

@@ -3,6 +3,7 @@ from django.contrib.auth.hashers import check_password
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -42,6 +43,8 @@ class ProductListCreateView(generics.ListCreateAPIView):
         return qs
 
     def perform_create(self, serializer):
+        if not self.request.user.has_role("merchant"):
+            raise PermissionDenied("Activate the 'merchant' role before adding products.")
         serializer.save(merchant=self.request.user)
 
 
@@ -63,6 +66,8 @@ class ServiceListCreateView(generics.ListCreateAPIView):
         return qs
 
     def perform_create(self, serializer):
+        if not self.request.user.has_role("fundi_crew"):
+            raise PermissionDenied("Activate the 'fundi_crew' role before adding services.")
         serializer.save(provider=self.request.user)
 
 
@@ -83,6 +88,8 @@ class ShopOrderCreateView(APIView):
         with transaction.atomic():
             if data.get("product_id"):
                 product = get_object_or_404(Product.objects.select_for_update(), pk=data["product_id"])
+                if product.merchant_id == request.user.id:
+                    return Response({"detail": "You cannot order your own product."}, status=400)
                 qty = data["quantity"]
                 if product.stock < qty:
                     return Response({"detail": "Insufficient stock."}, status=409)
@@ -94,7 +101,9 @@ class ShopOrderCreateView(APIView):
                 service = None
                 is_service = False
             else:
-                service = get_object_or_404(ServiceListing, pk=data["service_id"])
+                service = get_object_or_404(ServiceListing.objects.exclude(status="paused"), pk=data["service_id"])
+                if service.provider_id == request.user.id:
+                    return Response({"detail": "You cannot book your own service."}, status=400)
                 product = None
                 qty = 1
                 delivery_fee = 0

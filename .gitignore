@@ -30,8 +30,16 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
-.env*.local
+# local env files & secrets
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+*.sqlite3
+db.sqlite3
+celerybeat-schedule*
+*.keystore
 
 # typescript
 *.tsbuildinfo

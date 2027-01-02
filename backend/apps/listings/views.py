@@ -151,7 +151,7 @@ class OfferListView(generics.ListAPIView):
     def list(self, request, *args, **kwargs):
         version = cache.get(FEED_CACHE_VERSION_KEY, 1)
         cache_key_raw = json.dumps(dict(request.query_params), sort_keys=True)
-        cache_key = f"feed:v{version}:{hashlib.md5(cache_key_raw.encode()).hexdigest()}"
+        cache_key = f"feed:v{version}:{hashlib.sha256(cache_key_raw.encode()).hexdigest()}"
         if not request.user.is_authenticated:
             cached = cache.get(cache_key)
             if cached is not None:
@@ -170,6 +170,13 @@ class OfferDetailView(APIView):
             Offer.objects.select_related("place", "owner").prefetch_related("units"),
             pk=pk,
         )
+        is_owner_or_staff = request.user.is_authenticated and (
+            request.user.is_staff or offer.owner_id == request.user.id
+        )
+        if not is_owner_or_staff and (
+            offer.availability == "paused" or offer.status in ("draft", "rejected", "paused")
+        ):
+            return Response({"detail": "Listing not found."}, status=status.HTTP_404_NOT_FOUND)
         unlocked = _user_has_unlock(request.user, offer)
         serializer_cls = OfferUnlockedSerializer if unlocked else OfferPublicSerializer
         return Response(serializer_cls(offer, context={"unlocked": unlocked}).data)

@@ -5,7 +5,12 @@ from rest_framework.response import Response
 
 from apps.accounts.models import User
 from .models import ChatMessage, ChatThread
-from .serializers import ChatMessageSerializer, ChatThreadCreateSerializer, ChatThreadSerializer
+from .serializers import (
+    ChatMessageCreateSerializer,
+    ChatMessageSerializer,
+    ChatThreadCreateSerializer,
+    ChatThreadSerializer,
+)
 from .services import is_permitted_pair, mask_phone_numbers
 
 
@@ -60,15 +65,15 @@ class ChatMessageListCreateView(generics.ListCreateAPIView):
 
     def create(self, request, *args, **kwargs):
         thread = self._get_thread()
-        raw_text = (request.data.get("text") or "").strip()
-        if not raw_text:
-            return Response({"detail": "Message text is required."}, status=400)
+        serializer = ChatMessageCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        raw_text = serializer.validated_data["text"]
         masked_text, was_masked = mask_phone_numbers(raw_text)
         msg = ChatMessage.objects.create(
             thread=thread,
             sender=request.user,
             text=masked_text,
             masked_phone=was_masked,
-            booking_id=request.data.get("booking_id") or None,
+            booking_id=serializer.validated_data.get("booking_id"),
         )
         return Response(ChatMessageSerializer(msg).data, status=status.HTTP_201_CREATED)
