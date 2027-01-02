@@ -68,6 +68,9 @@ export const ListingDetailScreen: React.FC<Props> = ({
     flagListing,
     requestViewingWithHold,
     openOrFindThread,
+    sendChatMessage,
+    walletBalance,
+    userPhone,
   } = useNexa();
 
   const isDark = palette.mode === 'dark';
@@ -82,6 +85,8 @@ export const ListingDetailScreen: React.FC<Props> = ({
   const [reportReason, setReportReason] = useState<string | null>(null);
   const [reportNote, setReportNote] = useState('');
   const [profileVisible, setProfileVisible] = useState(false);
+  const [unlockSheetVisible, setUnlockSheetVisible] = useState(false);
+  const [mpesaPhone, setMpesaPhone] = useState(() => (userPhone || '').replace(/^\+254/, '').trim());
 
   const photos = useMemo(() => getPhotosForListing(listing), [listing]);
   const isAirbnb = listing.kind === 'airbnb';
@@ -152,8 +157,56 @@ export const ListingDetailScreen: React.FC<Props> = ({
 
   const handleUnlock = () => {
     fireTap();
+    if (listing.unlockFee === 0) {
+      const res = unlockLocation(listing.id);
+      Alert.alert(res.ok ? 'Location Unlocked' : 'Notice', res.message);
+      return;
+    }
+    // Never silently deduct money — open chat-first & payment method sheet
+    setUnlockSheetVisible(true);
+  };
+
+  const handleConfirmPinInChat = () => {
+    fireTap();
+    setUnlockSheetVisible(false);
+    const id = openOrFindThread({
+      channel: 'home',
+      title: `${listing.buildingName} • ${listing.broadArea}`,
+      subtitle: `Pin unlock (${formatKES(listing.unlockFee)}) — confirm availability first`,
+      counterpartName: listing.ownerName,
+      counterpartRole: listing.postedByRole,
+      verified: listing.verified,
+    });
+    sendChatMessage(
+      id,
+      `Hi ${listing.ownerName}, I'd like to unlock the exact GPS pin for ${listing.buildingName} (${formatKES(listing.unlockFee)}). Please confirm the unit is still available before I pay.`
+    );
+    onClose();
+    onOpenThread(id);
+  };
+
+  const handlePayUnlockWallet = () => {
+    fireTap();
+    setUnlockSheetVisible(false);
     const res = unlockLocation(listing.id);
     Alert.alert(res.ok ? 'Location Unlocked' : 'Notice', res.message);
+  };
+
+  const handlePayUnlockMpesa = () => {
+    fireTap();
+    const digits = mpesaPhone.replace(/\D/g, '').replace(/^0/, '');
+    if (digits.length < 9) {
+      Alert.alert('Valid M-Pesa Number', 'Enter your Safaricom number (e.g. 712 345 678) for the STK Push.');
+      return;
+    }
+    setUnlockSheetVisible(false);
+    const res = unlockLocation(listing.id);
+    Alert.alert(
+      res.ok ? 'M-Pesa STK Demo Confirmed' : 'Notice',
+      res.ok
+        ? `STK prompt sent to +254${digits} (demo mode — live M-Pesa Daraja/IntaSend not yet connected). ${res.message}`
+        : res.message
+    );
   };
 
   const handleBook = () => {
@@ -983,6 +1036,104 @@ export const ListingDetailScreen: React.FC<Props> = ({
         </View>
       </Modal>
 
+      {/* Unlock Exact Pin — Chat-First & Payment Method Sheet (no silent wallet deduction) */}
+      <Modal
+        visible={unlockSheetVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setUnlockSheetVisible(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View
+            style={[
+              styles.sheetCard,
+              { backgroundColor: cardSurface, borderColor: softBorder },
+            ]}
+          >
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: palette.text }]}>
+                Unlock Exact Pin • {formatKES(listing.unlockFee)}
+              </Text>
+              <TouchableOpacity onPress={() => setUnlockSheetVisible(false)}>
+                <Ionicons name="close" size={22} color={palette.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={[styles.sheetSub, { color: palette.textSecondary }]}>
+              We never deduct without your confirmation. Chat with {listing.ownerName} first to confirm the room is still vacant, or choose how to pay below.
+            </Text>
+
+            <TouchableOpacity
+              style={[styles.primaryCta, { backgroundColor: '#132A1F', marginBottom: Spacing.sm }]}
+              onPress={handleConfirmPinInChat}
+              activeOpacity={0.86}
+            >
+              <Ionicons name="chatbubbles-outline" size={18} color="#FFFFFF" />
+              <Text style={styles.primaryCtaText}>Confirm in Chat First (Recommended)</Text>
+            </TouchableOpacity>
+
+            <View
+              style={{
+                borderWidth: 1,
+                borderColor: softBorder,
+                borderRadius: Radii.md,
+                padding: Spacing.md,
+                backgroundColor: palette.bg,
+                gap: 8,
+                marginBottom: Spacing.sm,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '800', color: palette.textMuted }}>
+                OR PAY NOW
+              </Text>
+              <TouchableOpacity
+                style={[styles.secondaryBtn, { backgroundColor: palette.accentSoft, borderColor: palette.accent + '55', marginTop: 0 }]}
+                onPress={handlePayUnlockWallet}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="wallet-outline" size={16} color={palette.accent} />
+                <Text style={[styles.secondaryBtnText, { color: palette.accent }]}>
+                  Pay with Nexa Wallet ({formatKES(walletBalance)})
+                </Text>
+              </TouchableOpacity>
+
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: palette.textSecondary, marginTop: 4 }}>
+                M-Pesa STK Push (+254)
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  style={[
+                    styles.reportNoteInput,
+                    { flex: 1, marginBottom: 0, color: palette.text, borderColor: softBorder, backgroundColor: cardSurface },
+                  ]}
+                  value={mpesaPhone}
+                  onChangeText={setMpesaPhone}
+                  keyboardType="phone-pad"
+                  placeholder="712 345 678"
+                  placeholderTextColor={palette.textMuted}
+                />
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#059669',
+                    borderRadius: Radii.md,
+                    paddingHorizontal: 14,
+                    justifyContent: 'center',
+                  }}
+                  onPress={handlePayUnlockMpesa}
+                >
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12.5 }}>
+                    Pay STK
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <Text style={{ fontSize: 11, color: palette.textMuted, lineHeight: 15 }}>
+              Any unlock fee paid is credited toward a viewing fee on this listing (no double charge). Disliking a room after reaching the correct pin is not eligible for a wrong-pin refund.
+            </Text>
+          </View>
+        </View>
+      </Modal>
+
       {/* Report Suspicious Listing Modal */}
       <Modal
         visible={reportVisible}
@@ -1006,7 +1157,7 @@ export const ListingDetailScreen: React.FC<Props> = ({
               </TouchableOpacity>
             </View>
             <Text style={[styles.sheetSub, { color: palette.textSecondary }]}>
-              Select what seems wrong with {listing.buildingName}.
+              Select what seems wrong with {listing.buildingName}. Note: finding the building and deciding you do not like the room is not eligible for a wrong-pin refund — only inaccurate pins or unavailable units qualify after review.
             </Text>
 
             <View style={styles.reasonChipsWrap}>

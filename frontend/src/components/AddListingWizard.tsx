@@ -15,6 +15,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { mockAdapter } from '../services/mockAdapter';
 import { useNexa } from '../store/NexaStore';
@@ -211,6 +212,7 @@ export const AddListingWizard: React.FC<Props> = ({ visible, onClose }) => {
   const [landmarks, setLandmarks] = useState<NearbyLandmark[]>([]);
   const [exactAddress, setExactAddress] = useState('');
   const [gpsPin, setGpsPin] = useState('');
+  const [gpsLoading, setGpsLoading] = useState(false);
   const [serviceMode, setServiceMode] = useState<'on_site' | 'in_shop' | 'both'>('on_site');
 
   // Step 2 — Photos + Video tour
@@ -682,44 +684,92 @@ export const AddListingWizard: React.FC<Props> = ({ visible, onClose }) => {
                     value={gpsPin}
                     onChangeText={setGpsPin}
                   />
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    onPress={() => {
-                      const rawPin = gpsPin.trim();
-                      const query = [exactAddress.trim(), buildingName.trim(), broadArea, 'Nairobi']
-                        .filter(Boolean)
-                        .join(', ');
-                      const mapsUrl = /^https?:\/\//i.test(rawPin)
-                        ? rawPin
-                        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(rawPin || query)}`;
-                      Linking.openURL(mapsUrl).catch(() =>
-                        Alert.alert('Could Not Open Maps', 'Please open Google Maps manually and copy the pin link or coordinates.')
-                      );
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open Google Maps to pin exact location"
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 8,
-                      paddingVertical: 11,
-                      paddingHorizontal: 14,
-                      borderRadius: Radii.md,
-                      borderWidth: 1,
-                      borderColor: palette.emerald,
-                      backgroundColor: palette.emeraldSoft || 'rgba(5,150,105,0.08)',
-                      marginTop: 6,
-                      marginBottom: 8,
-                    }}
-                  >
-                    <Ionicons name="map-outline" size={16} color={palette.emerald} />
-                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: palette.emeraldText }}>
-                      Open Google Maps to Pin Location
-                    </Text>
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, marginBottom: 8 }}>
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      disabled={gpsLoading}
+                      onPress={async () => {
+                        setGpsLoading(true);
+                        try {
+                          const perm = await Location.requestForegroundPermissionsAsync();
+                          if (perm.status !== 'granted') {
+                            Alert.alert(
+                              'Location Permission Needed',
+                              'Allow location access to pin this property accurately, or tap Open Google Maps to drop a pin manually.'
+                            );
+                            return;
+                          }
+                          const pos = await Location.getCurrentPositionAsync({
+                            accuracy: Location.Accuracy.High,
+                          });
+                          const coords = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+                          setGpsPin(coords);
+                          Alert.alert('Exact Pin Captured', `GPS set to ${coords}. Seekers will receive this exact location after confirmation & payment.`);
+                        } catch {
+                          Alert.alert('GPS Unavailable', 'Could not read your current location. Turn on GPS or use Google Maps to pin manually.');
+                        } finally {
+                          setGpsLoading(false);
+                        }
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Use my current location as property pin"
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        paddingVertical: 11,
+                        paddingHorizontal: 10,
+                        borderRadius: Radii.md,
+                        backgroundColor: palette.emerald,
+                        opacity: gpsLoading ? 0.65 : 1,
+                      }}
+                    >
+                      <Ionicons name="locate" size={16} color="#FFFFFF" />
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#FFFFFF' }}>
+                        {gpsLoading ? 'Getting GPS...' : 'Use My Location'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={() => {
+                        const rawPin = gpsPin.trim();
+                        const query = [exactAddress.trim(), buildingName.trim(), broadArea, 'Nairobi']
+                          .filter(Boolean)
+                          .join(', ');
+                        const mapsUrl = /^https?:\/\//i.test(rawPin)
+                          ? rawPin
+                          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(rawPin || query)}`;
+                        Linking.openURL(mapsUrl).catch(() =>
+                          Alert.alert('Could Not Open Maps', 'Please open Google Maps manually and copy the pin link or coordinates.')
+                        );
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Open Google Maps to pin exact location"
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        paddingVertical: 11,
+                        paddingHorizontal: 10,
+                        borderRadius: Radii.md,
+                        borderWidth: 1,
+                        borderColor: palette.emerald,
+                        backgroundColor: palette.emeraldSoft || 'rgba(5,150,105,0.08)',
+                      }}
+                    >
+                      <Ionicons name="map-outline" size={16} color={palette.emerald} />
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: palette.emeraldText }}>
+                        Open Maps
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                   <Text style={[Typography.caption, { color: palette.emeraldText }]}>
-                    Tap above to drop a pin in Google Maps, copy the coordinates or link, and paste it here. Hidden publicly until unlocked.
+                    Seekers pay for this exact pin. Use your live location while at the plot or drop a pin in Google Maps and paste the coordinates/link. Hidden publicly until confirmed & unlocked.
                   </Text>
                 </>
               )}
