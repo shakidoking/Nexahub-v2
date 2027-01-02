@@ -8,6 +8,7 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.db import transaction
 from django.utils import timezone
+from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -47,14 +48,20 @@ class OtpRequestView(APIView):
             expires_at=timezone.now() + timedelta(minutes=5),
         )
         sms_sent = send_otp_sms(phone=phone, code=code)
-        if not settings.DEBUG and not sms_sent:
+        allow_demo = settings.DEBUG or (not sms_sent and getattr(settings, "ALLOW_DEMO_OTP", False))
+        if not sms_sent and not allow_demo:
             return Response(
                 {"detail": "SMS OTP delivery is unavailable. Please verify Africa's Talking credentials or try again shortly."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        # Never return the OTP code in production responses.
-        payload = {"status": "sent", "expires_in_seconds": 300, "sms_sent": sms_sent}
-        if settings.DEBUG:
+        # Never return the OTP code when real SMS is active or ALLOW_DEMO_OTP=false in production.
+        payload = {
+            "status": "sent",
+            "expires_in_seconds": 300,
+            "sms_sent": sms_sent,
+            "demo_mode": bool(not sms_sent and allow_demo),
+        }
+        if allow_demo:
             payload["dev_code"] = code
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -163,6 +170,45 @@ class GoogleOAuthStartView(APIView):
             samesite="Lax",
             path="/api/v1/auth/google/",
         )
+        return resp
+
+
+class GoogleOAuthCallbackView(APIView):
+    """HTTPS redirect bridge forwarding Google OAuth response back into the mobile app."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        html = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Returning to Nexa Hub...</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #F8F7F4; color: #0F172A; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
+    .card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; padding: 28px 24px; max-width: 340px; width: 100%; }
+    a.btn { display: inline-block; margin-top: 16px; padding: 12px 20px; border-radius: 999px; background: #0F172A; color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 style="margin:0 0 8px;">Returning to Nexa Hub</h2>
+    <p style="margin:0;color:#475569;font-size:14px;">Tap below if the app does not open automatically.</p>
+    <a id="open-app" class="btn" href="nexahub://oauth-callback">Open Nexa Hub</a>
+  </div>
+  <script>
+    (function () {
+      var target = "nexahub://oauth-callback" + (window.location.hash || window.location.search || "");
+      var link = document.getElementById("open-app");
+      if (link) link.href = target;
+      window.location.replace(target);
+    })();
+  </script>
+</body>
+</html>"""
+        resp = HttpResponse(html, content_type="text/html; charset=utf-8")
+        resp["Cache-Control"] = "no-store"
         return resp
 
 

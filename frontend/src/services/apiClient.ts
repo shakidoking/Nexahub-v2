@@ -9,6 +9,7 @@ let accessToken: string | null = null;
 let refreshToken: string | null = null;
 
 export const isApiConfigured = (): boolean => Boolean(API_BASE);
+export const getApiBase = (): string => API_BASE;
 
 async function parseJsonSafe(res: Response): Promise<{ ok: boolean; data: any; error?: string }> {
   const text = await res.text();
@@ -236,7 +237,7 @@ async function authFetch(path: string, init: RequestInit = {}, retry = true): Pr
 
 export async function requestOtp(
   phone: string
-): Promise<{ ok: boolean; expiresIn?: number; devCode?: string; error?: string }> {
+): Promise<{ ok: boolean; expiresIn?: number; devCode?: string; demoMode?: boolean; error?: string }> {
   if (!API_BASE) return { ok: false, error: 'API URL not configured.' };
   try {
     const res = await fetch(`${API_BASE}/api/v1/auth/otp/request/`, {
@@ -248,7 +249,12 @@ export async function requestOtp(
     if (!parsed.ok) return { ok: false, error: parsed.error };
     const data = parsed.data;
     if (!res.ok) return { ok: false, error: data?.detail || `Could not send OTP (HTTP ${res.status}).` };
-    return { ok: true, expiresIn: data.expires_in_seconds, devCode: data.dev_code };
+    return {
+      ok: true,
+      expiresIn: data.expires_in_seconds,
+      devCode: data.dev_code,
+      demoMode: Boolean(data.demo_mode),
+    };
   } catch (err) {
     const msg = err instanceof Error && err.message ? `: ${err.message}` : '.';
     return { ok: false, error: `Network error while requesting OTP${msg}` };

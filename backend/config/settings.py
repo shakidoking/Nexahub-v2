@@ -208,6 +208,8 @@ PAYMENT_ADAPTER = os.getenv("PAYMENT_ADAPTER", "mock")
 AUTO_FLAG_REFUND_ENABLED = os.getenv("AUTO_FLAG_REFUND_ENABLED", "false").lower() == "true"
 ENABLE_DEMO_WALLET = os.getenv("ENABLE_DEMO_WALLET", "true").lower() == "true"
 DEMO_WALLET_START_BALANCE = int(os.getenv("DEMO_WALLET_START_BALANCE", "50000"))
+# Temporary staging flag to allow auto-filled OTP until Africa's Talking SMS is live. Keep false in production.
+ALLOW_DEMO_OTP = os.getenv("ALLOW_DEMO_OTP", "false").lower() == "true"
 
 NEXA_RULES = {
     "LOCATION_UNLOCK_MIN": 100,

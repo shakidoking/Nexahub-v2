@@ -16,7 +16,7 @@ import { WelcomeShowcase } from '../components/WelcomeShowcase';
 import { NAIROBI_AREAS, ROLE_META } from '../data/mockData';
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
-import { isApiConfigured, requestOtp, startGoogleAuth, verifyGoogleAuth, verifyOtp } from '../services/apiClient';
+import { getApiBase, requestOtp, startGoogleAuth, verifyGoogleAuth, verifyOtp } from '../services/apiClient';
 
 WebBrowser.maybeCompleteAuthSession();
 import { useNexa } from '../store/NexaStore';
@@ -714,7 +714,13 @@ export const OnboardingFlow: React.FC = () => {
                     setOtpError(null);
                     setOtpBusy(true);
                     try {
-                      const redirectUri = AuthSession.makeRedirectUri({ scheme: 'nexahub' });
+                      const apiBase = getApiBase();
+                      if (!apiBase) {
+                        setOtpError('API URL is not configured.');
+                        return;
+                      }
+                      const redirectUri = `${apiBase}/api/v1/auth/google/callback/`;
+                      const appReturnUri = AuthSession.makeRedirectUri({ scheme: 'nexahub', path: 'oauth-callback' });
                       const start = await startGoogleAuth({ redirectUri });
                       if (!start.ok) {
                         setOtpError(start.error || 'Google sign-in is unavailable right now.');
@@ -740,7 +746,7 @@ export const OnboardingFlow: React.FC = () => {
                         `&state=${encodeURIComponent(start.state)}` +
                         `&nonce=${encodeURIComponent(start.nonce)}` +
                         '&prompt=select_account';
-                      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
+                      const result = await WebBrowser.openAuthSessionAsync(authUrl, appReturnUri);
                       if (result.type !== 'success' || !result.url) {
                         setOtpError('Google sign-in was cancelled.');
                         return;

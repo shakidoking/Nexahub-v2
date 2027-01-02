@@ -23,6 +23,8 @@ services:
         value: "false"
       - key: ENABLE_DEMO_WALLET
         value: "true"
+      - key: ALLOW_DEMO_OTP
+        value: "false"
       - key: PAYMENT_ADAPTER
         value: "mock"
       - key: CLOUDINARY_CLOUD_NAME
