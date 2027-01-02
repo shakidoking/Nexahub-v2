@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  Linking,
   Modal,
   ScrollView,
   StyleSheet,
@@ -14,6 +15,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { mockAdapter } from '../services/mockAdapter';
 import { useNexa } from '../store/NexaStore';
 import { formatKES, getSurfaces, Radii, Spacing, Typography } from '../theme';
@@ -547,8 +549,8 @@ export const AddListingWizard: React.FC<Props> = ({ visible, onClose }) => {
   };
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
-      <View style={[styles.container, surfaces.paper]}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <SafeAreaView edges={['top', 'bottom']} style={[styles.container, surfaces.paper]}>
         {/* Role-specific Identity Header */}
         <View style={[styles.header, { borderBottomColor: palette.border, borderTopWidth: 4, borderTopColor: roleCfg.tint }]}>
           <TouchableOpacity onPress={onClose} style={styles.headerBtn}>
@@ -680,8 +682,44 @@ export const AddListingWizard: React.FC<Props> = ({ visible, onClose }) => {
                     value={gpsPin}
                     onChangeText={setGpsPin}
                   />
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      const rawPin = gpsPin.trim();
+                      const query = [exactAddress.trim(), buildingName.trim(), broadArea, 'Nairobi']
+                        .filter(Boolean)
+                        .join(', ');
+                      const mapsUrl = /^https?:\/\//i.test(rawPin)
+                        ? rawPin
+                        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(rawPin || query)}`;
+                      Linking.openURL(mapsUrl).catch(() =>
+                        Alert.alert('Could Not Open Maps', 'Please open Google Maps manually and copy the pin link or coordinates.')
+                      );
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Google Maps to pin exact location"
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      paddingVertical: 11,
+                      paddingHorizontal: 14,
+                      borderRadius: Radii.md,
+                      borderWidth: 1,
+                      borderColor: palette.emerald,
+                      backgroundColor: palette.emeraldSoft || 'rgba(5,150,105,0.08)',
+                      marginTop: 6,
+                      marginBottom: 8,
+                    }}
+                  >
+                    <Ionicons name="map-outline" size={16} color={palette.emerald} />
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: palette.emeraldText }}>
+                      Open Google Maps to Pin Location
+                    </Text>
+                  </TouchableOpacity>
                   <Text style={[Typography.caption, { color: palette.emeraldText }]}>
-                    Hidden publicly. Once paid, the unlock fee reveals this exact pin together with deposit (if hidden).
+                    Tap above to drop a pin in Google Maps, copy the coordinates or link, and paste it here. Hidden publicly until unlocked.
                   </Text>
                 </>
               )}
@@ -1379,7 +1417,7 @@ export const AddListingWizard: React.FC<Props> = ({ visible, onClose }) => {
             </Text>
           </TouchableOpacity>
         </View>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 };

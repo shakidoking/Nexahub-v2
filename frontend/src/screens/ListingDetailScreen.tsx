@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Dimensions,
+  Linking,
   Modal,
   ScrollView,
   Share,
@@ -632,17 +633,37 @@ export const ListingDetailScreen: React.FC<Props> = ({
           )}
 
           {!isAirbnb && unlocked && (
-            <View
+            <TouchableOpacity
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Open exact GPS pin in Google Maps"
+              onPress={() => {
+                const rawPin = (listing.gpsLabel || '').trim();
+                const fallbackQuery = [listing.exactAddress, listing.broadArea, 'Nairobi']
+                  .filter(Boolean)
+                  .join(', ');
+                const mapsUrl = /^https?:\/\//i.test(rawPin)
+                  ? rawPin
+                  : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(rawPin || fallbackQuery)}`;
+                Linking.openURL(mapsUrl).catch(() =>
+                  Alert.alert('Could Not Open Maps', 'Please copy the address or GPS coordinates and open them in Google Maps.')
+                );
+              }}
               style={[
                 styles.unlockedBanner,
-                { backgroundColor: isDark ? '#063729' : '#ECFDF5' },
+                { backgroundColor: isDark ? '#063729' : '#ECFDF5', alignItems: 'center' },
               ]}
             >
-              <Ionicons name="navigate-circle" size={18} color="#059669" />
-              <Text style={styles.unlockedText}>
-                {listing.exactAddress} ({listing.gpsLabel})
-              </Text>
-            </View>
+              <Ionicons name="navigate-circle" size={20} color="#059669" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.unlockedText}>
+                  {listing.exactAddress} ({listing.gpsLabel})
+                </Text>
+                <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#059669', marginTop: 2 }}>
+                  Tap to open exact pin in Google Maps →
+                </Text>
+              </View>
+            </TouchableOpacity>
           )}
 
           <TouchableOpacity
