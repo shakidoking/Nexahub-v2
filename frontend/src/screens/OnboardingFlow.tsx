@@ -507,9 +507,7 @@ export const OnboardingFlow: React.FC = () => {
                 {otpStep ? (
                   <View style={{ marginTop: Spacing.md }}>
                     <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                      {isApiConfigured()
-                        ? 'Enter the 6-digit OTP sent to your phone'
-                        : 'Enter 6-digit OTP (Demo: any code)'}
+                      Enter the 6-digit OTP sent to your phone
                     </Text>
                     <TextInput
                       style={[
@@ -541,11 +539,6 @@ export const OnboardingFlow: React.FC = () => {
                         fireTap();
                         const digits = (phoneInput || '712345678').replace(/\D/g, '').replace(/^0/, '');
                         const normalized = `+254${digits}`;
-                        if (!isApiConfigured()) {
-                          setUserPhone(normalized);
-                          setStage('role');
-                          return;
-                        }
                         setOtpBusy(true);
                         setOtpError(null);
                         const res = await verifyOtp(normalized, otp.trim(), userName.trim());
@@ -595,10 +588,6 @@ export const OnboardingFlow: React.FC = () => {
                         fireTap();
                         const digits = (phoneInput || '712345678').replace(/\D/g, '').replace(/^0/, '');
                         const normalized = `+254${digits}`;
-                        if (!isApiConfigured()) {
-                          setOtpStep(true);
-                          return;
-                        }
                         setOtpBusy(true);
                         setOtpError(null);
                         const res = await requestOtp(normalized);
@@ -640,10 +629,6 @@ export const OnboardingFlow: React.FC = () => {
                     setOtpStep(false);
                     setOtp('');
                     setOtpError(null);
-                    if (!isApiConfigured()) {
-                      setStage('verify_phone');
-                      return;
-                    }
                     setOtpBusy(true);
                     const start = await startGoogleAuth();
                     setOtpBusy(false);
@@ -655,7 +640,7 @@ export const OnboardingFlow: React.FC = () => {
                       setOtpError('Google sign-in is not configured yet. Please continue with phone OTP.');
                       return;
                     }
-                    setOtpError('Google SDK sign-in requires rebuilding with your Google Client IDs.');
+                    setOtpError('Google sign-in is ready on the server. Rebuild the APK with Google Client IDs to complete sign-in.');
                   }}
                 >
                   <Ionicons name="logo-google" size={18} color={palette.text} />
@@ -709,8 +694,7 @@ export const OnboardingFlow: React.FC = () => {
                 }}
                 onPress={() => {
                   fireTap();
-                  setRole('seeker');
-                  setStage('ready');
+                  enterAsGuest();
                 }}
               >
                 <Text style={[styles.guestText, { color: palette.accent }]}>
@@ -930,7 +914,7 @@ export const OnboardingFlow: React.FC = () => {
 
               <View style={{ marginTop: Spacing.md }}>
                 <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                  Verification Code (OTP — Demo: any code)
+                  Verification Code (6-digit OTP)
                 </Text>
                 <TextInput
                   style={[

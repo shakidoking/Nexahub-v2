@@ -7,7 +7,12 @@
     "icon": "./assets/nexahub-logo.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Nexa Hub uses your location to show nearby homes, stays, and local shops in your area.",
+        "NSCameraUsageDescription": "Nexa Hub uses your camera to take photos of property listings, shop items, and verification documents.",
+        "NSPhotoLibraryUsageDescription": "Nexa Hub accesses your photos so you can upload listing pictures, shop products, and your profile photo."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -15,7 +20,14 @@
         "foregroundImage": "./assets/nexahub-logo.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.shakidosteam.nexahub"
+      "package": "com.shakidosteam.nexahub",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA",
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -23,7 +35,14 @@
     "plugins": [
       "expo-font",
       "expo-image",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Nexa Hub accesses your photos so you can upload listing pictures, shop products, and your profile photo.",
+          "cameraPermission": "Nexa Hub uses your camera to take photos of property listings, shop items, and verification documents."
+        }
+      ]
     ],
     "extra": {
       "eas": {

@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import { HomeListing, Product, ServiceListing, UnitOption, UserRole } from '../types';
 
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL || '').replace(/\/+$/, '');
@@ -8,6 +9,23 @@ let accessToken: string | null = null;
 let refreshToken: string | null = null;
 
 export const isApiConfigured = (): boolean => Boolean(API_BASE);
+
+async function parseJsonSafe(res: Response): Promise<{ ok: boolean; data: any; error?: string }> {
+  const text = await res.text();
+  if (!text) return { ok: true, data: {} };
+  try {
+    return { ok: true, data: JSON.parse(text) };
+  } catch {
+    const statusHint = res.status ? ` (HTTP ${res.status})` : '';
+    if (res.status === 502 || res.status === 503) {
+      return { ok: false, data: null, error: `Server is waking up or unavailable${statusHint}. Please try again in a few seconds.` };
+    }
+    if (res.status === 404) {
+      return { ok: false, data: null, error: `Endpoint not found on server${statusHint}. Ensure the latest backend is deployed.` };
+    }
+    return { ok: false, data: null, error: `Unexpected server response${statusHint}.` };
+  }
+}
 
 async function persistRefreshToken(token: string | null): Promise<void> {
   try {
@@ -226,11 +244,14 @@ export async function requestOtp(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone }),
     });
-    const data = await res.json();
-    if (!res.ok) return { ok: false, error: data?.detail || 'Could not send OTP.' };
+    const parsed = await parseJsonSafe(res);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const data = parsed.data;
+    if (!res.ok) return { ok: false, error: data?.detail || `Could not send OTP (HTTP ${res.status}).` };
     return { ok: true, expiresIn: data.expires_in_seconds, devCode: data.dev_code };
-  } catch {
-    return { ok: false, error: 'Network error while requesting OTP.' };
+  } catch (err) {
+    const msg = err instanceof Error && err.message ? `: ${err.message}` : '.';
+    return { ok: false, error: `Network error while requesting OTP${msg}` };
   }
 }
 
@@ -246,12 +267,15 @@ export async function verifyOtp(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone, code, name: name || '' }),
     });
-    const data = await res.json();
-    if (!res.ok) return { ok: false, error: data?.detail || 'Invalid OTP.' };
+    const parsed = await parseJsonSafe(res);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const data = parsed.data;
+    if (!res.ok) return { ok: false, error: data?.detail || `Invalid OTP (HTTP ${res.status}).` };
     setAuthTokens({ access: data.access, refresh: data.refresh });
     return { ok: true, user: data.user };
-  } catch {
-    return { ok: false, error: 'Network error while verifying OTP.' };
+  } catch (err) {
+    const msg = err instanceof Error && err.message ? `: ${err.message}` : '.';
+    return { ok: false, error: `Network error while verifying OTP${msg}` };
   }
 }
 
@@ -270,15 +294,17 @@ export async function startGoogleAuth(input?: {
   try {
     const res = await fetch(`${API_BASE}/api/v1/auth/google/start/`, {
       method: 'POST',
-      credentials: 'include',
+      credentials: Platform.OS === 'web' ? 'include' : 'omit',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         code_challenge: input?.codeChallenge || '',
         redirect_uri: input?.redirectUri || '',
       }),
     });
-    const data = await res.json();
-    if (!res.ok) return { ok: false, error: data?.detail || 'Could not start Google sign-in.' };
+    const parsed = await parseJsonSafe(res);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const data = parsed.data;
+    if (!res.ok) return { ok: false, error: data?.detail || `Could not start Google sign-in (HTTP ${res.status}).` };
     return {
       ok: true,
       state: data.state,
@@ -286,8 +312,9 @@ export async function startGoogleAuth(input?: {
       expiresIn: data.expires_in_seconds,
       clientIdsConfigured: Boolean(data.client_ids_configured),
     };
-  } catch {
-    return { ok: false, error: 'Network error while starting Google sign-in.' };
+  } catch (err) {
+    const msg = err instanceof Error && err.message ? `: ${err.message}` : '.';
+    return { ok: false, error: `Network error while starting Google sign-in${msg}` };
   }
 }
 
@@ -299,16 +326,19 @@ export async function verifyGoogleAuth(
   try {
     const res = await fetch(`${API_BASE}/api/v1/auth/google/verify/`, {
       method: 'POST',
-      credentials: 'include',
+      credentials: Platform.OS === 'web' ? 'include' : 'omit',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ state, id_token: idToken }),
     });
-    const data = await res.json();
-    if (!res.ok) return { ok: false, error: data?.detail || 'Google sign-in failed.' };
+    const parsed = await parseJsonSafe(res);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const data = parsed.data;
+    if (!res.ok) return { ok: false, error: data?.detail || `Google sign-in failed (HTTP ${res.status}).` };
     setAuthTokens({ access: data.access, refresh: data.refresh });
     return { ok: true, user: data.user };
-  } catch {
-    return { ok: false, error: 'Network error while verifying Google sign-in.' };
+  } catch (err) {
+    const msg = err instanceof Error && err.message ? `: ${err.message}` : '.';
+    return { ok: false, error: `Network error while verifying Google sign-in${msg}` };
   }
 }
 

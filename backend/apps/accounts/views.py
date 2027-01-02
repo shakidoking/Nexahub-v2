@@ -47,6 +47,11 @@ class OtpRequestView(APIView):
             expires_at=timezone.now() + timedelta(minutes=5),
         )
         sms_sent = send_otp_sms(phone=phone, code=code)
+        if not settings.DEBUG and not sms_sent:
+            return Response(
+                {"detail": "SMS OTP delivery is unavailable. Please verify Africa's Talking credentials or try again shortly."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         # Never return the OTP code in production responses.
         payload = {"status": "sent", "expires_in_seconds": 300, "sms_sent": sms_sent}
         if settings.DEBUG:

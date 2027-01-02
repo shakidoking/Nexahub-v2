@@ -37,6 +37,20 @@ services:
         value: "noreply@nexahub.co.ke"
       - key: POSTMARK_API_URL
         sync: false
+      - key: AFRICASTALKING_API_URL
+        sync: false
+      - key: AFRICASTALKING_USERNAME
+        sync: false
+      - key: AFRICASTALKING_API_KEY
+        sync: false
+      - key: AFRICASTALKING_SENDER_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID_WEB
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID_ANDROID
+        sync: false
+      - key: GOOGLE_OAUTH_TOKENINFO_URL
+        sync: false
 
   - type: worker
     name: nexahub-worker

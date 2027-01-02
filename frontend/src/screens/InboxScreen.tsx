@@ -231,11 +231,11 @@ export const InboxScreen: React.FC<{
           </View>
         )}
 
-        {/* Step 3: Demo Scout/Host Controls when pending_hold */}
+        {/* Step 3: Host / Scout Controls when pending_hold */}
         {booking.stageStatus === 'pending_hold' && (
           <View style={{ gap: 8 }}>
             <Text style={[styles.demoHint, { color: palette.textMuted }]}>
-              Demo Host / Scout Controls:
+              Host / Scout Controls:
             </Text>
             <View style={styles.bkBtnRow}>
               <TouchableOpacity
@@ -388,7 +388,7 @@ export const InboxScreen: React.FC<{
             ]}
           >
             <Text style={[styles.demoHint, { color: palette.textSecondary }]}>
-              Check-In PIN Release (Demo PIN:{' '}
+              Check-In PIN Release (PIN:{' '}
               <Text style={{ fontWeight: '900', color: palette.accent }}>
                 {booking.checkInPin}
               </Text>
