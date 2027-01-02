@@ -57,7 +57,8 @@ export interface NexaDataAdapter {
     filterAndRank: (
       listings: HomeListing[],
       filters: SearchFilters,
-      prefs: UserPreferences | null
+      prefs: UserPreferences | null,
+      signals?: { starredIds?: string[]; savedIds?: string[]; followingIds?: string[] }
     ) => { item: HomeListing; reason: string | null }[];
   };
   listings: {
@@ -146,7 +147,7 @@ export const mockAdapter: NexaDataAdapter = {
       current.includes(role) ? current : [...current, role],
   },
   search: {
-    filterAndRank: (listings, filters, prefs) => {
+    filterAndRank: (listings, filters, prefs, signals) => {
       // 1. Apply ALL hard filters first (single source of truth; no screen-side pre-filters)
       const q = (filters.query || '').trim().toLowerCase();
       const matched = listings.filter((l) => {
@@ -205,9 +206,28 @@ export const mockAdapter: NexaDataAdapter = {
         return true;
       });
 
-      // 2. Rank matching results for signed-in users only (never claim learned prefs for guests)
-      if (!prefs) {
+      // 2. Rank matching results for signed-in users using prefs + behavioral signals
+      if (!prefs && (!signals || (!signals.starredIds?.length && !signals.savedIds?.length && !signals.followingIds?.length))) {
         return matched.map((item) => ({ item, reason: null }));
+      }
+
+      // Infer taste profile from starred/saved homes so users don't scroll endlessly
+      const engagedIds = new Set([...(signals?.starredIds || []), ...(signals?.savedIds || [])]);
+      const followedSet = new Set(signals?.followingIds || []);
+      const likedAreas = new Map<string, number>();
+      const likedUnits = new Map<string, number>();
+      const likedLandmarks = new Map<string, number>();
+      if (engagedIds.size > 0) {
+        for (const l of listings) {
+          if (!engagedIds.has(l.id)) continue;
+          likedAreas.set(l.broadArea, (likedAreas.get(l.broadArea) || 0) + 1);
+          for (const u of l.units) {
+            likedUnits.set(u.type, (likedUnits.get(u.type) || 0) + 1);
+          }
+          for (const lm of l.landmarks) {
+            likedLandmarks.set(lm.category, (likedLandmarks.get(lm.category) || 0) + 1);
+          }
+        }
       }
 
       return matched
@@ -215,19 +235,36 @@ export const mockAdapter: NexaDataAdapter = {
           let score = 0;
           const reasons: string[] = [];
 
-          if (prefs.preferredAreas.includes(item.broadArea)) {
+          if (prefs?.preferredAreas.includes(item.broadArea)) {
             score += 4;
             reasons.push(`in ${item.broadArea}`);
+          } else if (likedAreas.has(item.broadArea)) {
+            score += Math.min(3, (likedAreas.get(item.broadArea) || 0) * 1.5);
+            reasons.push(`similar area: ${item.broadArea}`);
           }
+
           if (
+            prefs &&
             prefs.preferredUnit !== 'All' &&
             item.units.some((u) => u.type === prefs.preferredUnit)
           ) {
             score += 3;
             reasons.push(prefs.preferredUnit);
+          } else if (item.units.some((u) => likedUnits.has(u.type))) {
+            score += 2;
+            const topUnit = item.units.find((u) => likedUnits.has(u.type))?.type;
+            if (topUnit) reasons.push(`liked ${topUnit}`);
+          }
+
+          if (item.landmarks.some((lm) => likedLandmarks.has(lm.category))) {
+            score += 1.5;
+          }
+          if (followedSet.has(item.ownerId)) {
+            score += 3;
+            reasons.push('from account you follow');
           }
           if (
-            prefs.maxRent != null &&
+            prefs?.maxRent != null &&
             item.kind !== 'airbnb' &&
             item.units.some((u) => u.monthlyRent <= prefs.maxRent!)
           ) {
@@ -240,6 +277,9 @@ export const mockAdapter: NexaDataAdapter = {
           }
           if (item.verificationClaims?.propertyVisited) {
             score += 1;
+          }
+          if (item.stars > 0) {
+            score += Math.min(1.5, item.stars / 40);
           }
 
           return {

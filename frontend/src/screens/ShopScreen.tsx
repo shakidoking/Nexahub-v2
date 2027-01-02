@@ -74,6 +74,8 @@ export const ShopScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     removeFromCart,
     toggleSaveProduct,
     isProductSaved,
+    isGuest,
+    userPrefs,
     isRefreshing,
     refreshCatalog,
   } = useNexa();
@@ -167,7 +169,25 @@ export const ShopScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     if (sortBy === 'price_asc') return [...base].sort((a, b) => a.price - b.price);
     if (sortBy === 'price_desc') return [...base].sort((a, b) => b.price - a.price);
     if (sortBy === 'rating') return [...base].sort((a, b) => b.rating - a.rating);
-    return base;
+    if (isGuest) return base;
+
+    // Personalize Featured Shop order from saved product categories/areas + user home areas
+    const likedCats = new Set<ProductCategory>();
+    const likedAreas = new Set<BroadArea>(userPrefs?.preferredAreas || []);
+    for (const item of sourceItems) {
+      if (isProductSaved(item.id)) {
+        likedCats.add(item.category);
+        likedAreas.add(item.shopArea);
+      }
+    }
+    return [...base].sort((a, b) => {
+      const score = (p: Product) =>
+        (likedCats.has(p.category) ? 4 : 0) +
+        (likedAreas.has(p.shopArea) ? 3 : 0) +
+        (p.deliveryType === 'free' ? 1.5 : 0) +
+        (p.rating >= 4.7 ? 1 : 0);
+      return score(b) - score(a);
+    });
   }, [
     products,
     services,
@@ -179,6 +199,9 @@ export const ShopScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
     deliveryFilter,
     offersOnly,
     sortBy,
+    isGuest,
+    userPrefs,
+    isProductSaved,
   ]);
 
   const cartEntries = useMemo(

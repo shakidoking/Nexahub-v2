@@ -161,10 +161,13 @@ const ROLE_CONFIG: Record<
   },
 };
 
-const STEP_LABELS: Record<'housing' | 'merchant' | 'service', string[]> = {
-  housing: ['Place', 'Media', 'Home', 'Price', 'Publish'],
-  merchant: ['Shop', 'Media', 'Item', 'Price', 'Publish'],
-  service: ['Area', 'Media', 'Service', 'Rate', 'Publish'],
+const ROLE_STEPS: Record<UserRole, string[]> = {
+  seeker: ['Place', 'Media', 'Home', 'Price', 'Publish'],
+  scout: ['Plot & Pin', 'Tour', 'Units', 'Fees', 'Attest'],
+  host: ['Property', 'Photos', 'Units', 'Terms', 'Publish'],
+  airbnb_host: ['Stay Info', 'Gallery', 'Setup', 'Nightly', 'Publish'],
+  merchant: ['Shop', 'Photos', 'Item', 'Price', 'Publish'],
+  fundi_crew: ['Area', 'Work Pics', 'Scope', 'Rates', 'Publish'],
 };
 
 export const AddListingWizard: React.FC<Props> = ({ visible, onClose }) => {
@@ -191,7 +194,7 @@ export const AddListingWizard: React.FC<Props> = ({ visible, onClose }) => {
     : isService
     ? 'service'
     : 'housing';
-  const steps = STEP_LABELS[flowKind];
+  const steps = ROLE_STEPS[role];
 
   const [step, setStep] = useState(0);
 

@@ -132,12 +132,15 @@ export const HomeScreen: React.FC<{ onOpenThread: (threadId: string) => void }> 
         freshOnly,
         verifiedVisitOnly: visitedOnly,
       },
-      isGuest ? null : userPrefs
+      isGuest ? null : userPrefs,
+      isGuest ? undefined : { starredIds, savedIds, followingIds }
     );
   }, [
     listings,
     topTab,
     followingIds,
+    starredIds,
+    savedIds,
     landmarkFilter,
     areaFilter,
     unitFilter,

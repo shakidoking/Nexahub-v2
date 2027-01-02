@@ -14,7 +14,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { NexaLogo } from '../components/NexaLogo';
 import { WelcomeShowcase } from '../components/WelcomeShowcase';
 import { NAIROBI_AREAS, ROLE_META } from '../data/mockData';
-import { isApiConfigured, requestOtp, startGoogleAuth, verifyOtp } from '../services/apiClient';
+import * as AuthSession from 'expo-auth-session';
+import * as WebBrowser from 'expo-web-browser';
+import { isApiConfigured, requestOtp, startGoogleAuth, verifyGoogleAuth, verifyOtp } from '../services/apiClient';
+
+WebBrowser.maybeCompleteAuthSession();
 import { useNexa } from '../store/NexaStore';
 import { Radii, Spacing } from '../theme';
 import { UserRole } from '../types';
@@ -59,7 +63,9 @@ export const OnboardingFlow: React.FC = () => {
   } = useNexa();
 
   const [slideIdx, setSlideIdx] = useState(0);
-  const [phoneInput, setPhoneInput] = useState(userPhone.replace('+254', '').trim());
+  const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
+  const [nameInput, setNameInput] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
   const [otpStep, setOtpStep] = useState(false);
   const [otp, setOtp] = useState('');
   const [otpBusy, setOtpBusy] = useState(false);
@@ -389,7 +395,7 @@ export const OnboardingFlow: React.FC = () => {
                     { color: palette.text, marginTop: Spacing.lg, textAlign: 'center' },
                   ]}
                 >
-                  Sign in or join
+                  {authMode === 'signin' ? 'Welcome back' : 'Create your account'}
                 </Text>
                 <Text
                   style={[
@@ -402,7 +408,9 @@ export const OnboardingFlow: React.FC = () => {
                     },
                   ]}
                 >
-                  Verified +254 accounts keep Scouts, Hosts, and local Merchants accountable.
+                  {authMode === 'signin'
+                    ? 'Sign in with your verified +254 phone or Google account.'
+                    : 'Verified +254 accounts keep Scouts, Hosts, and local Merchants accountable.'}
                 </Text>
               </View>
 
@@ -424,40 +432,89 @@ export const OnboardingFlow: React.FC = () => {
                   },
                 ]}
               >
-                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                  Your Name
-                </Text>
+                {/* Sign In vs Create Account Toggle */}
                 <View
                   style={{
                     flexDirection: 'row',
-                    alignItems: 'center',
-                    borderWidth: 1,
-                    borderRadius: Radii.md,
-                    backgroundColor: palette.bg,
-                    borderColor: palette.borderStrong,
-                    paddingHorizontal: Spacing.md,
-                    marginBottom: Spacing.md,
+                    backgroundColor: palette.surfaceMuted,
+                    borderRadius: Radii.pill,
+                    padding: 4,
+                    marginBottom: Spacing.lg,
                   }}
                 >
-                  <Ionicons
-                    name="person-outline"
-                    size={17}
-                    color={palette.textMuted}
-                    style={{ marginRight: 8 }}
-                  />
-                  <TextInput
-                    style={{
-                      flex: 1,
-                      paddingVertical: 12,
-                      fontSize: 15,
-                      color: palette.text,
-                    }}
-                    value={userName}
-                    onChangeText={setUserName}
-                    placeholder="e.g., Dave"
-                    placeholderTextColor={palette.textMuted}
-                  />
+                  {(['signup', 'signin'] as const).map((mode) => {
+                    const active = authMode === mode;
+                    return (
+                      <TouchableOpacity
+                        key={mode}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 9,
+                          borderRadius: Radii.pill,
+                          alignItems: 'center',
+                          backgroundColor: active ? palette.surface : 'transparent',
+                        }}
+                        onPress={() => {
+                          fireTap();
+                          setAuthMode(mode);
+                          setOtpStep(false);
+                          setOtp('');
+                          setOtpError(null);
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: active ? '800' : '600',
+                            color: active ? palette.text : palette.textMuted,
+                          }}
+                        >
+                          {mode === 'signup' ? 'Create Account' : 'Sign In'}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
+
+                {authMode === 'signup' && (
+                  <>
+                    <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                      Your Name
+                    </Text>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        borderWidth: 1,
+                        borderRadius: Radii.md,
+                        backgroundColor: palette.bg,
+                        borderColor: palette.borderStrong,
+                        paddingHorizontal: Spacing.md,
+                        marginBottom: Spacing.md,
+                      }}
+                    >
+                      <Ionicons
+                        name="person-outline"
+                        size={17}
+                        color={palette.textMuted}
+                        style={{ marginRight: 8 }}
+                      />
+                      <TextInput
+                        style={{
+                          flex: 1,
+                          paddingVertical: 12,
+                          fontSize: 15,
+                          color: palette.text,
+                        }}
+                        value={nameInput}
+                        onChangeText={setNameInput}
+                        placeholder="Enter your full name"
+                        placeholderTextColor={palette.textMuted}
+                        autoCapitalize="words"
+                      />
+                    </View>
+                  </>
+                )}
 
                 <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
                   Phone Number (Kenya)
@@ -537,23 +594,37 @@ export const OnboardingFlow: React.FC = () => {
                       style={[styles.primaryBtn, { backgroundColor: palette.emerald, opacity: otpBusy ? 0.65 : 1 }]}
                       onPress={async () => {
                         fireTap();
-                        const digits = (phoneInput || '712345678').replace(/\D/g, '').replace(/^0/, '');
+                        const digits = phoneInput.replace(/\D/g, '').replace(/^0/, '');
+                        if (digits.length < 9) {
+                          setOtpError('Enter a valid Kenyan phone number (e.g. 712 345 678).');
+                          return;
+                        }
                         const normalized = `+254${digits}`;
                         setOtpBusy(true);
                         setOtpError(null);
-                        const res = await verifyOtp(normalized, otp.trim(), userName.trim());
+                        const res = await verifyOtp(
+                          normalized,
+                          otp.trim(),
+                          authMode === 'signup' ? nameInput.trim() : ''
+                        );
                         setOtpBusy(false);
                         if (!res.ok) {
                           setOtpError(res.error || 'Invalid OTP code.');
                           return;
                         }
+                        const resolvedName = res.user?.name?.trim() || nameInput.trim();
+                        if (resolvedName) setUserName(resolvedName);
                         setUserPhone(normalized);
-                        setStage('role');
+                        setStage(authMode === 'signin' && res.user?.active_role ? 'ready' : 'role');
                       }}
                     >
                       <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
                       <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-                        {otpBusy ? 'Verifying...' : 'Verify & Continue'}
+                        {otpBusy
+                          ? 'Verifying...'
+                          : authMode === 'signin'
+                          ? 'Verify & Sign In'
+                          : 'Verify & Create Account'}
                       </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
@@ -586,7 +657,15 @@ export const OnboardingFlow: React.FC = () => {
                       ]}
                       onPress={async () => {
                         fireTap();
-                        const digits = (phoneInput || '712345678').replace(/\D/g, '').replace(/^0/, '');
+                        if (authMode === 'signup' && !nameInput.trim()) {
+                          setOtpError('Please enter your name to create an account.');
+                          return;
+                        }
+                        const digits = phoneInput.replace(/\D/g, '').replace(/^0/, '');
+                        if (digits.length < 9) {
+                          setOtpError('Enter a valid Kenyan phone number (e.g. 712 345 678).');
+                          return;
+                        }
                         const normalized = `+254${digits}`;
                         setOtpBusy(true);
                         setOtpError(null);
@@ -602,7 +681,11 @@ export const OnboardingFlow: React.FC = () => {
                     >
                       <Ionicons name="call-outline" size={18} color={palette.primaryFg} />
                       <Text style={[styles.primaryBtnText, { color: palette.primaryFg }]}>
-                        {otpBusy ? 'Sending OTP...' : 'Continue with Phone'}
+                        {otpBusy
+                          ? 'Sending OTP...'
+                          : authMode === 'signin'
+                          ? 'Sign In with Phone'
+                          : 'Continue with Phone'}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -630,22 +713,72 @@ export const OnboardingFlow: React.FC = () => {
                     setOtp('');
                     setOtpError(null);
                     setOtpBusy(true);
-                    const start = await startGoogleAuth();
-                    setOtpBusy(false);
-                    if (!start.ok) {
-                      setOtpError(start.error || 'Google sign-in is unavailable right now.');
-                      return;
+                    try {
+                      const redirectUri = AuthSession.makeRedirectUri({ scheme: 'nexahub' });
+                      const start = await startGoogleAuth({ redirectUri });
+                      if (!start.ok) {
+                        setOtpError(start.error || 'Google sign-in is unavailable right now.');
+                        return;
+                      }
+                      const webClientId = (
+                        process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB ||
+                        start.webClientId ||
+                        ''
+                      ).trim();
+                      if (!start.clientIdsConfigured || !webClientId || !start.state || !start.nonce) {
+                        setOtpError(
+                          'Google Web Client ID is missing. Add GOOGLE_OAUTH_CLIENT_ID_WEB on Render and rebuild if needed.'
+                        );
+                        return;
+                      }
+                      const authUrl =
+                        'https://accounts.google.com/o/oauth2/v2/auth' +
+                        `?client_id=${encodeURIComponent(webClientId)}` +
+                        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+                        '&response_type=id_token' +
+                        `&scope=${encodeURIComponent('openid email profile')}` +
+                        `&state=${encodeURIComponent(start.state)}` +
+                        `&nonce=${encodeURIComponent(start.nonce)}` +
+                        '&prompt=select_account';
+                      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
+                      if (result.type !== 'success' || !result.url) {
+                        setOtpError('Google sign-in was cancelled.');
+                        return;
+                      }
+                      const hashPart = result.url.includes('#') ? result.url.split('#')[1] : '';
+                      const queryPart = result.url.includes('?') ? result.url.split('?')[1].split('#')[0] : '';
+                      const params = new URLSearchParams(hashPart || queryPart);
+                      const idToken = params.get('id_token');
+                      const returnedState = params.get('state') || start.state;
+                      if (!idToken) {
+                        const oauthErr = params.get('error_description') || params.get('error');
+                        setOtpError(
+                          oauthErr
+                            ? `Google error: ${oauthErr}`
+                            : `No Google ID token returned. Confirm this Redirect URI is registered in Google Cloud: ${redirectUri}`
+                        );
+                        return;
+                      }
+                      const verified = await verifyGoogleAuth(returnedState, idToken);
+                      if (!verified.ok) {
+                        setOtpError(verified.error || 'Google sign-in verification failed.');
+                        return;
+                      }
+                      if (verified.user?.name) setUserName(verified.user.name);
+                      if (verified.user?.phone) setUserPhone(verified.user.phone);
+                      setStage(authMode === 'signin' && verified.user?.active_role ? 'ready' : 'role');
+                    } catch (err) {
+                      setOtpError(
+                        err instanceof Error ? err.message : 'Google sign-in failed unexpectedly.'
+                      );
+                    } finally {
+                      setOtpBusy(false);
                     }
-                    if (!start.clientIdsConfigured) {
-                      setOtpError('Google sign-in is not configured yet. Please continue with phone OTP.');
-                      return;
-                    }
-                    setOtpError('Google sign-in is ready on the server. Rebuild the APK with Google Client IDs to complete sign-in.');
                   }}
                 >
                   <Ionicons name="logo-google" size={18} color={palette.text} />
                   <Text style={[styles.googleBtnText, { color: palette.text }]}>
-                    Continue with Gmail
+                    {authMode === 'signin' ? 'Sign in with Gmail' : 'Continue with Gmail'}
                   </Text>
                 </TouchableOpacity>
               </View>

@@ -288,6 +288,8 @@ export async function startGoogleAuth(input?: {
   nonce?: string;
   expiresIn?: number;
   clientIdsConfigured?: boolean;
+  webClientId?: string;
+  androidClientId?: string;
   error?: string;
 }> {
   if (!API_BASE) return { ok: false, error: 'API URL not configured.' };
@@ -311,6 +313,8 @@ export async function startGoogleAuth(input?: {
       nonce: data.nonce,
       expiresIn: data.expires_in_seconds,
       clientIdsConfigured: Boolean(data.client_ids_configured),
+      webClientId: data.web_client_id || '',
+      androidClientId: data.android_client_id || '',
     };
   } catch (err) {
     const msg = err instanceof Error && err.message ? `: ${err.message}` : '.';

@@ -149,6 +149,8 @@ class GoogleOAuthStartView(APIView):
                 "nonce": nonce,
                 "expires_in_seconds": ttl,
                 "client_ids_configured": bool(allowed_google_client_ids()),
+                "web_client_id": getattr(settings, "GOOGLE_OAUTH_CLIENT_ID_WEB", ""),
+                "android_client_id": getattr(settings, "GOOGLE_OAUTH_CLIENT_ID_ANDROID", ""),
             },
             status=status.HTTP_200_OK,
         )
